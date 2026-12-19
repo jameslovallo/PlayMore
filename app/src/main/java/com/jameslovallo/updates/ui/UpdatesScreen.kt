@@ -8,8 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -178,7 +179,7 @@ fun UpdatesScreen(
 
                 state.apps.isEmpty() -> EmptyState()
 
-                else -> AppsList(
+                else -> AppsGrid(
                     apps = state.apps,
                     onAppClick = onAppClick,
                     onAppLongPress = onAppLongPress,
@@ -300,15 +301,17 @@ private fun UpdatesTopBar(
 }
 
 @Composable
-private fun AppsList(
+private fun AppsGrid(
     apps: List<AppTileUi>,
     onAppClick: (String) -> Unit,
     onAppLongPress: (String) -> Unit,
 ) {
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 132.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(items = apps, key = { it.repo }) { app ->
             AppTile(
@@ -327,7 +330,13 @@ private fun UpdatesScreenPreview() {
         UpdatesScreen(
             state = UpdatesUiState(
                 apps = listOf(
-                    AppTileUi(repo = "owner/one", name = "Example App", version = "2.4.1", updateAvailable = true),
+                    AppTileUi(
+                        repo = "owner/one",
+                        name = "Example App",
+                        version = "2.4.1",
+                        nextVersion = "2.5.0",
+                        updateAvailable = true,
+                    ),
                     AppTileUi(repo = "owner/two", name = "Another App", version = "1.0.0"),
                     AppTileUi(repo = "owner/three", name = "Third App", version = "Not installed"),
                 ),

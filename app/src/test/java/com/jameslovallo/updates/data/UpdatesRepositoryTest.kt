@@ -470,21 +470,23 @@ class UpdatesRepositoryTest {
                 TrackedApp(repo = "owner/other", name = "Other"),
             ),
         )
-        f.github.activeBuilds.add("owner/app")
+        val active = ActiveBuild(startedAtMillis = 5_000L, previousDurationMillis = 2_000L)
+        f.github.activeBuilds["owner/app"] = active
 
         f.repository.refreshBuildStatus()
         advanceUntilIdle()
-        assertEquals(setOf("owner/app"), f.repository.runningBuilds.value)
+        assertEquals(setOf("owner/app"), f.repository.activeBuilds.value.keys)
+        assertEquals(active, f.repository.activeBuilds.value["owner/app"])
 
         f.github.activeBuilds.clear()
-        f.github.activeBuilds.add("owner/other")
+        f.github.activeBuilds["owner/other"] = active
         f.repository.refreshBuildStatus()
         advanceUntilIdle()
-        assertEquals(setOf("owner/other"), f.repository.runningBuilds.value)
+        assertEquals(setOf("owner/other"), f.repository.activeBuilds.value.keys)
 
         f.repository.removeApp("owner/other")
         advanceUntilIdle()
-        assertTrue(f.repository.runningBuilds.value.isEmpty())
+        assertTrue(f.repository.activeBuilds.value.isEmpty())
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.jameslovallo.updates
 
+import com.jameslovallo.updates.data.ActiveBuild
 import com.jameslovallo.updates.data.GitHubApi
 import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.ReleaseAsset
@@ -41,7 +42,7 @@ class FakeGitHub : GitHubApi {
     var searchResults: List<RepoSearchResult> = emptyList()
     var failure: Exception? = null
     val searchQueries = mutableListOf<String>()
-    val activeBuilds = mutableSetOf<String>()
+    val activeBuilds = mutableMapOf<String, ActiveBuild>()
 
     override suspend fun repo(fullName: String): RepoInfo? {
         failure?.let { throw it }
@@ -59,9 +60,9 @@ class FakeGitHub : GitHubApi {
         return searchResults
     }
 
-    override suspend fun hasActiveBuild(repo: String): Boolean {
+    override suspend fun activeBuild(repo: String): ActiveBuild? {
         failure?.let { throw it }
-        return repo.lowercase() in activeBuilds
+        return activeBuilds[repo.lowercase()]
     }
 }
 

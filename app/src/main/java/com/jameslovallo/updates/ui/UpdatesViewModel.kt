@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.jameslovallo.updates.data.ActiveBuild
 import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.RepoInput
 import com.jameslovallo.updates.data.RepoSearchResult
@@ -49,11 +50,15 @@ data class AppTileUi(
     val repo: String,
     val name: String,
     val version: String,
+    val author: String = repo.substringBefore('/'),
+    val nextVersion: String? = null,
     val icon: ImageBitmap? = null,
     val updateAvailable: Boolean = false,
     val stage: UpdateStage? = null,
     val error: String? = null,
     val buildInProgress: Boolean = false,
+    val buildStartedAtMillis: Long? = null,
+    val previousBuildDurationMillis: Long? = null,
 )
 
 data class UpdatesUiState(
@@ -94,8 +99,8 @@ class UpdatesViewModel(
     private val confirmRemove = MutableStateFlow<String?>(null)
     private var nextMessageId = 0L
 
-    private val trackedApps = combine(repository.apps, repository.runningBuilds) { apps, running ->
-        apps.map { app -> app to (app.repo.lowercase() in running) }
+    private val trackedApps = combine(repository.apps, repository.activeBuilds) { apps, builds ->
+        apps.map { app -> app to builds[app.repo.lowercase()] }
     }
 
     private val coreState = combine(
@@ -107,8 +112,8 @@ class UpdatesViewModel(
     ) { apps, progress, icons, isSearching, search ->
         val searchQuery = if (isSearching) search.query else ""
         UpdatesUiState(
-            apps = apps.map { (app, building) ->
-                app.toTile(progress[app.repo], icons[app.repo]?.bitmap, building)
+            apps = apps.map { (app, activeBuild) ->
+                app.toTile(progress[app.repo], icons[app.repo]?.bitmap, activeBuild)
             }.sortedWith(
                 compareBy(
                     { it.repo.substringBefore('/').lowercase() },
@@ -275,16 +280,20 @@ class UpdatesViewModel(
     private fun TrackedApp.toTile(
         progress: UpdateProgress?,
         icon: ImageBitmap?,
-        buildInProgress: Boolean,
+        activeBuild: ActiveBuild?,
     ): AppTileUi = AppTileUi(
         repo = repo,
         name = name,
         version = versionName ?: "Not installed",
+        author = repo.substringBefore('/'),
+        nextVersion = latestTag?.removePrefix("v")?.takeIf { it.isNotBlank() },
         icon = icon,
         updateAvailable = updateAvailable,
         stage = progress?.stage,
         error = progress?.error,
-        buildInProgress = buildInProgress,
+        buildInProgress = activeBuild != null,
+        buildStartedAtMillis = activeBuild?.startedAtMillis,
+        previousBuildDurationMillis = activeBuild?.previousDurationMillis,
     )
 
     companion object {

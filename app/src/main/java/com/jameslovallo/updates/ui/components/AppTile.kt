@@ -15,18 +15,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -39,9 +40,10 @@ import com.jameslovallo.updates.R
 import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.ui.AppTileUi
 import com.jameslovallo.updates.ui.theme.UpdatesTheme
+import kotlinx.coroutines.delay
 
-/** One list row: icon, name, current version, plus an update badge or work indicator. Long press removes it. */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+/** One grid card: icon, name and author on top, version row with update arrow or action progress below. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppTile(
     tile: AppTileUi,
@@ -50,9 +52,15 @@ fun AppTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = MaterialTheme.shapes.largeIncreased
+    val actionRunning = tile.buildInProgress ||
+        tile.stage == UpdateStage.CHECKING ||
+        tile.stage == UpdateStage.DOWNLOADING ||
+        tile.stage == UpdateStage.INSTALLING
+    val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
+    val showArrow = actionRunning || confirming || tile.updateAvailable
     Surface(
         modifier = modifier
-            .fillMaxWidth()
+            .height(116.dp)
             .clip(shape)
             .combinedClickable(
                 onClick = onClick,
@@ -64,20 +72,47 @@ fun AppTile(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            AppIcon(tile)
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tile.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(tile)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tile.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tile.author,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (tile.error != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = "Error: ${tile.error}",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
                     text = tile.version,
                     style = MaterialTheme.typography.labelMedium,
@@ -85,9 +120,87 @@ fun AppTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (showArrow) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                when {
+                    actionRunning -> ActionProgress(
+                        startedAtMillis = tile.buildStartedAtMillis,
+                        previousDurationMillis = tile.previousBuildDurationMillis,
+                    )
+
+                    confirming -> Text(
+                        text = "Confirm",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+
+                    tile.updateAvailable && tile.nextVersion != null -> Text(
+                        text = tile.nextVersion,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    tile.updateAvailable -> Text(
+                        text = "Update",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            TileStatus(tile)
+        }
+    }
+}
+
+/** Fraction of the current action time over the previous action time, or null when there is no prior time. */
+internal fun actionProgressFraction(nowMillis: Long, startedAtMillis: Long?, previousDurationMillis: Long?): Float? {
+    if (startedAtMillis == null || previousDurationMillis == null || previousDurationMillis <= 0L) return null
+    return ((nowMillis - startedAtMillis).toFloat() / previousDurationMillis.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?) {
+    val progress by produceState<Float?>(
+        initialValue = actionProgressFraction(System.currentTimeMillis(), startedAtMillis, previousDurationMillis),
+        key1 = startedAtMillis,
+        key2 = previousDurationMillis,
+    ) {
+        val start = startedAtMillis
+        val previous = previousDurationMillis
+        if (start == null || previous == null || previous <= 0L) {
+            value = null
+            return@produceState
+        }
+        while (true) {
+            value = actionProgressFraction(System.currentTimeMillis(), start, previous)
+            delay(100L)
+        }
+    }
+    val fraction = progress
+    Box(
+        modifier = Modifier.size(18.dp).semantics { contentDescription = "Action running" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (fraction == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.fillMaxSize(),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            CircularProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxSize(),
+                strokeWidth = 2.dp,
+            )
         }
     }
 }
@@ -122,66 +235,6 @@ private fun AppIcon(tile: AppTileUi) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun TileStatus(tile: AppTileUi) {
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        when {
-            tile.error != null -> Icon(
-                imageVector = Icons.Rounded.Warning,
-                contentDescription = "Error: ${tile.error}",
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp),
-            )
-
-            tile.stage == UpdateStage.CHECKING || tile.stage == UpdateStage.DOWNLOADING ||
-                tile.stage == UpdateStage.INSTALLING -> Box(
-                modifier = Modifier.size(20.dp).semantics { contentDescription = "Working" },
-                contentAlignment = Alignment.Center,
-            ) {
-                LoadingIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            tile.stage == UpdateStage.AWAITING_CONFIRMATION -> StatusPill(
-                text = "Confirm",
-                container = MaterialTheme.colorScheme.secondaryContainer,
-                content = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-
-            tile.updateAvailable -> StatusPill(
-                text = "Update",
-                container = MaterialTheme.colorScheme.primary,
-                content = MaterialTheme.colorScheme.onPrimary,
-            )
-        }
-        if (tile.buildInProgress) {
-            StatusPill(
-                text = "Building",
-                container = MaterialTheme.colorScheme.tertiaryContainer,
-                content = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(text: String, container: Color, content: Color) {
-    Surface(shape = MaterialTheme.shapes.small, color = container, contentColor = content) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
 @Composable
 internal fun EmptyState(modifier: Modifier = Modifier) {
     Column(
@@ -211,21 +264,37 @@ internal fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 100)
+@Preview(showBackground = true, widthDp = 360, heightDp = 160)
 @Composable
 private fun AppTilePreview() {
     UpdatesTheme {
-        AppTile(
-            tile = AppTileUi(
-                repo = "owner/app",
-                name = "Example App",
-                version = "2.4.1",
-                updateAvailable = true,
-            ),
-            onClick = {},
-            onLongClick = {},
-            modifier = Modifier.padding(16.dp),
-        )
+        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppTile(
+                tile = AppTileUi(
+                    repo = "owner/app",
+                    name = "Example App",
+                    version = "2.4.1",
+                    nextVersion = "2.5.0",
+                    updateAvailable = true,
+                ),
+                onClick = {},
+                onLongClick = {},
+                modifier = Modifier.weight(1f),
+            )
+            AppTile(
+                tile = AppTileUi(
+                    repo = "owner/other",
+                    name = "Running App",
+                    version = "1.0.0",
+                    buildInProgress = true,
+                    buildStartedAtMillis = 0L,
+                    previousBuildDurationMillis = 1000L,
+                ),
+                onClick = {},
+                onLongClick = {},
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

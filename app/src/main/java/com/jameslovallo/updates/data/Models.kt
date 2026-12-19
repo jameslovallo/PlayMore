@@ -13,6 +13,12 @@ data class UpdateProgress(
     val error: String? = null,
 )
 
+/** A running GitHub Actions workflow run and the duration of the previous finished run. */
+data class ActiveBuild(
+    val startedAtMillis: Long? = null,
+    val previousDurationMillis: Long? = null,
+)
+
 /**
  * One app that the user tracks. [repo] is the GitHub "owner/name" and is the stable identity.
  * The pending* fields remember a system-confirmed install until its result arrives.

@@ -57,8 +57,8 @@ class UpdatesRepository(
     private val _progress = MutableStateFlow<Map<String, UpdateProgress>>(emptyMap())
     val progress: StateFlow<Map<String, UpdateProgress>> = _progress.asStateFlow()
 
-    private val _runningBuilds = MutableStateFlow<Set<String>>(emptySet())
-    val runningBuilds: StateFlow<Set<String>> = _runningBuilds.asStateFlow()
+    private val _activeBuilds = MutableStateFlow<Map<String, ActiveBuild>>(emptyMap())
+    val activeBuilds: StateFlow<Map<String, ActiveBuild>> = _activeBuilds.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -98,31 +98,31 @@ class UpdatesRepository(
     suspend fun refreshBuildStatus() = withContext(ioDispatcher) {
         val apps = _apps.value
         if (apps.isEmpty()) {
-            _runningBuilds.value = emptySet()
+            _activeBuilds.value = emptyMap()
             return@withContext
         }
-        val previous = _runningBuilds.value
+        val previous = _activeBuilds.value
         val gate = Semaphore(BUILD_CHECK_CONCURRENCY)
         val results = coroutineScope {
             apps.map { app ->
                 async {
                     gate.withPermit {
-                        val running = try {
-                            github.hasActiveBuild(app.repo)
+                        val active = try {
+                            github.activeBuild(app.repo)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            app.repo.lowercase() in previous
+                            previous[app.repo.lowercase()]
                         }
-                        app.repo.lowercase() to running
+                        app.repo.lowercase() to active
                     }
                 }
             }.awaitAll()
         }
         val current = _apps.value.map { it.repo.lowercase() }.toSet()
-        _runningBuilds.value = results
-            .filter { (repo, running) -> running && repo in current }
-            .mapTo(mutableSetOf()) { it.first }
+        _activeBuilds.value = results
+            .mapNotNull { (repo, active) -> if (repo in current) active?.let { repo to it } else null }
+            .toMap()
     }
 
     private suspend fun checkAppInternal(repo: String, allowSilentInstall: Boolean): Boolean =
@@ -302,7 +302,7 @@ class UpdatesRepository(
         val app = findApp(repo) ?: return@withContext
         commitApps { list -> list.filterNot { it.repo == app.repo } }
         clearProgress(app.repo)
-        _runningBuilds.update { it - app.repo.lowercase() }
+        _activeBuilds.update { it - app.repo.lowercase() }
         _events.tryEmit("Removed ${app.name}")
     }
 

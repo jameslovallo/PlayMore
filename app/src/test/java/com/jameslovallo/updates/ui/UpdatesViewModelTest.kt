@@ -5,6 +5,7 @@ import com.jameslovallo.updates.FakeGitHubAuth
 import com.jameslovallo.updates.FakePackages
 import com.jameslovallo.updates.FakeUpdater
 import com.jameslovallo.updates.asset
+import com.jameslovallo.updates.data.ActiveBuild
 import com.jameslovallo.updates.data.AppStore
 import com.jameslovallo.updates.data.GitHubException
 import com.jameslovallo.updates.data.RepoInfo
@@ -99,7 +100,9 @@ class UpdatesViewModelTest {
 
         val tile = f.viewModel.uiState.value.apps.single()
         assertEquals("App", tile.name)
+        assertEquals("owner", tile.author)
         assertEquals("1.0", tile.version)
+        assertEquals("2", tile.nextVersion)
         assertTrue(tile.updateAvailable)
         assertNull(tile.stage)
         assertNull(tile.error)
@@ -298,7 +301,7 @@ class UpdatesViewModelTest {
     fun homepageShowsBuildInProgressFromRunningWorkflow() = withMain {
         val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
         f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
-        f.github.activeBuilds.add("owner/app")
+        f.github.activeBuilds["owner/app"] = ActiveBuild(startedAtMillis = 10_000L, previousDurationMillis = 5_000L)
         collectState(f.viewModel)
         advanceUntilIdle()
 
@@ -306,11 +309,15 @@ class UpdatesViewModelTest {
         advanceUntilIdle()
         var tile = f.viewModel.uiState.value.apps.single()
         assertTrue(tile.buildInProgress)
+        assertEquals(10_000L, tile.buildStartedAtMillis)
+        assertEquals(5_000L, tile.previousBuildDurationMillis)
 
         f.github.activeBuilds.clear()
         f.viewModel.onResume()
         advanceUntilIdle()
         tile = f.viewModel.uiState.value.apps.single()
         assertFalse(tile.buildInProgress)
+        assertNull(tile.buildStartedAtMillis)
+        assertNull(tile.previousBuildDurationMillis)
     }
 }

@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -29,7 +30,7 @@ interface GitHubApi {
     suspend fun repo(fullName: String): RepoInfo?
     suspend fun releases(repo: String): List<ReleaseInfo>
     suspend fun search(query: String): List<RepoSearchResult>
-    suspend fun hasActiveBuild(repo: String): Boolean
+    suspend fun activeBuild(repo: String): ActiveBuild?
 }
 
 class GitHubClient(
@@ -75,16 +76,52 @@ class GitHubClient(
         }
     }
 
-    override suspend fun hasActiveBuild(repo: String): Boolean {
+    override suspend fun activeBuild(repo: String): ActiveBuild? {
         val response = http.getText(
-            "$BASE_URL/repos/$repo/actions/runs?status=in_progress&per_page=1",
+            "$BASE_URL/repos/$repo/actions/runs?per_page=20",
             authHeaders(),
         )
-        if (response.code == 404) return false
+        if (response.code == 404) return null
         ensureOk(response)
-        val runs = JSONObject(response.body).optJSONArray("workflow_runs") ?: return false
-        return runs.length() > 0
+        val runs = JSONObject(response.body).optJSONArray("workflow_runs") ?: return null
+        val parsed = (0 until runs.length()).mapNotNull { index ->
+            runs.optJSONObject(index)?.let { parseWorkflowRun(it) }
+        }
+        val current = parsed.firstOrNull { it.status == "in_progress" } ?: return null
+        val previous = parsed.firstOrNull { run ->
+            run !== current && run.status == "completed" &&
+                (current.workflowId == null || run.workflowId == null || run.workflowId == current.workflowId)
+        }
+        val startedAt = current.startedAt ?: current.createdAt
+        val previousDuration = previous?.let { run ->
+            val start = run.startedAt ?: run.createdAt
+            val end = run.updatedAt
+            if (start != null && end != null && end > start) end - start else null
+        }
+        return ActiveBuild(startedAtMillis = startedAt, previousDurationMillis = previousDuration)
     }
+
+    private data class WorkflowRun(
+        val status: String,
+        val workflowId: Long?,
+        val createdAt: Long?,
+        val startedAt: Long?,
+        val updatedAt: Long?,
+    )
+
+    private fun parseWorkflowRun(o: JSONObject): WorkflowRun? {
+        val status = o.stringOrNull("status") ?: return null
+        return WorkflowRun(
+            status = status,
+            workflowId = if (o.has("workflow_id")) o.optLong("workflow_id") else null,
+            createdAt = parseIsoTime(o.stringOrNull("created_at")),
+            startedAt = parseIsoTime(o.stringOrNull("run_started_at")),
+            updatedAt = parseIsoTime(o.stringOrNull("updated_at")),
+        )
+    }
+
+    private fun parseIsoTime(text: String?): Long? =
+        text?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private fun authHeaders(): Map<String, String> {
         val token = tokenProvider()?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()

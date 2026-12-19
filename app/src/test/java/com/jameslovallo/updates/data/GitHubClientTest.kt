@@ -3,7 +3,6 @@ package com.jameslovallo.updates.data
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -107,24 +106,32 @@ class GitHubClientTest {
     }
 
     @Test
-    fun checksActiveWorkflowRunsAndTreatsMissingActionsAsNotRunning() = runTest {
+    fun readsRunningWorkflowRunTimeAndPreviousRunDuration() = runTest {
         val http = FakeHttp()
         http.responses += HttpResponse(
             200,
-            """{"total_count":1,"workflow_runs":[{"id":1,"status":"in_progress"}]}""",
+            """{"total_count":2,"workflow_runs":[
+                {"id":2,"workflow_id":7,"status":"in_progress","created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-01T10:00:05Z","updated_at":"2026-01-01T10:01:00Z"},
+                {"id":1,"workflow_id":7,"status":"completed","conclusion":"success","created_at":"2026-01-01T09:00:00Z","run_started_at":"2026-01-01T09:00:10Z","updated_at":"2026-01-01T09:02:10Z"}
+            ]}""",
         )
-        http.responses += HttpResponse(200, """{"total_count":0,"workflow_runs":[]}""")
+        http.responses += HttpResponse(
+            200,
+            """{"total_count":1,"workflow_runs":[{"id":3,"status":"completed","created_at":"2026-01-01T09:00:00Z","updated_at":"2026-01-01T09:01:00Z"}]}""",
+        )
         http.responses += HttpResponse(404, "{}")
         val client = GitHubClient(http)
 
-        assertTrue(client.hasActiveBuild("owner/app"))
-        assertFalse(client.hasActiveBuild("owner/app"))
-        assertFalse(client.hasActiveBuild("owner/other"))
+        val active = client.activeBuild("owner/app")
+        assertEquals(java.time.Instant.parse("2026-01-01T10:00:05Z").toEpochMilli(), active?.startedAtMillis)
+        assertEquals(120_000L, active?.previousDurationMillis)
+        assertNull(client.activeBuild("owner/app"))
+        assertNull(client.activeBuild("owner/other"))
         assertEquals(
             listOf(
-                "https://api.github.com/repos/owner/app/actions/runs?status=in_progress&per_page=1",
-                "https://api.github.com/repos/owner/app/actions/runs?status=in_progress&per_page=1",
-                "https://api.github.com/repos/owner/other/actions/runs?status=in_progress&per_page=1",
+                "https://api.github.com/repos/owner/app/actions/runs?per_page=20",
+                "https://api.github.com/repos/owner/app/actions/runs?per_page=20",
+                "https://api.github.com/repos/owner/other/actions/runs?per_page=20",
             ),
             http.requestedUrls,
         )
