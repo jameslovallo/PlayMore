@@ -123,6 +123,7 @@ class UpdatesViewModelTest {
     fun searchDebouncesQueriesAndShowsDirectRepoAddRow() = withMain {
         val f = fixture()
         f.github.searchResults = listOf(RepoSearchResult("owner/firefox", "A browser", 10))
+        f.github.releasesByRepo["owner/firefox"] = listOf(release(1, "v1", asset("app.apk", 11)))
         collectState(f.viewModel)
         advanceUntilIdle()
 
@@ -291,5 +292,25 @@ class UpdatesViewModelTest {
         state = f.viewModel.uiState.value
         assertFalse(state.hasGithubToken)
         assertEquals("GitHub token removed", state.message?.text)
+    }
+
+    @Test
+    fun homepageShowsBuildInProgressFromRunningWorkflow() = withMain {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        f.github.activeBuilds.add("owner/app")
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.viewModel.onResume()
+        advanceUntilIdle()
+        var tile = f.viewModel.uiState.value.apps.single()
+        assertTrue(tile.buildInProgress)
+
+        f.github.activeBuilds.clear()
+        f.viewModel.onResume()
+        advanceUntilIdle()
+        tile = f.viewModel.uiState.value.apps.single()
+        assertFalse(tile.buildInProgress)
     }
 }
