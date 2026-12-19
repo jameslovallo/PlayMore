@@ -438,9 +438,53 @@ class UpdatesRepositoryTest {
 
         f.github.failure = null
         f.github.searchResults = listOf(RepoSearchResult("owner/app", "desc", 5))
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
         val result = f.repository.search("app").getOrThrow()
         assertEquals(listOf("owner/app"), result.map { it.fullName })
         assertEquals(listOf("app"), f.github.searchQueries)
+    }
+
+    @Test
+    fun searchKeepsOnlyReposWithApkReleases() = runTest {
+        val f = fixture()
+        f.github.searchResults = listOf(
+            RepoSearchResult("owner/app", "Android app", 5),
+            RepoSearchResult("owner/docs", "Docs only", 7),
+            RepoSearchResult("owner/empty", "No releases", 3),
+            RepoSearchResult("owner/other", "Another Android app", 2),
+        )
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        f.github.releasesByRepo["owner/docs"] = listOf(release(1, "v1", asset("notes.zip", 12)))
+        f.github.releasesByRepo["owner/other"] = listOf(release(2, "v2", asset("other-arm64-v8a.apk", 13)))
+
+        val result = f.repository.search("android").getOrThrow()
+
+        assertEquals(listOf("owner/app", "owner/other"), result.map { it.fullName })
+    }
+
+    @Test
+    fun refreshBuildStatusFindsRunningActionsAndDropsRemovedApps() = runTest {
+        val f = fixture(
+            listOf(
+                TrackedApp(repo = "owner/app", name = "App"),
+                TrackedApp(repo = "owner/other", name = "Other"),
+            ),
+        )
+        f.github.activeBuilds.add("owner/app")
+
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertEquals(setOf("owner/app"), f.repository.runningBuilds.value)
+
+        f.github.activeBuilds.clear()
+        f.github.activeBuilds.add("owner/other")
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertEquals(setOf("owner/other"), f.repository.runningBuilds.value)
+
+        f.repository.removeApp("owner/other")
+        advanceUntilIdle()
+        assertTrue(f.repository.runningBuilds.value.isEmpty())
     }
 
     @Test

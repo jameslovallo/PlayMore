@@ -41,6 +41,7 @@ class FakeGitHub : GitHubApi {
     var searchResults: List<RepoSearchResult> = emptyList()
     var failure: Exception? = null
     val searchQueries = mutableListOf<String>()
+    val activeBuilds = mutableSetOf<String>()
 
     override suspend fun repo(fullName: String): RepoInfo? {
         failure?.let { throw it }
@@ -56,6 +57,11 @@ class FakeGitHub : GitHubApi {
         failure?.let { throw it }
         searchQueries += query
         return searchResults
+    }
+
+    override suspend fun hasActiveBuild(repo: String): Boolean {
+        failure?.let { throw it }
+        return repo.lowercase() in activeBuilds
     }
 }
 

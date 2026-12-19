@@ -3,6 +3,7 @@ package com.jameslovallo.updates.data
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -94,12 +95,39 @@ class GitHubClientTest {
 
         val results = client.search("fire fox")
 
-        assertEquals("https://api.github.com/search/repositories?q=fire+fox&per_page=15", http.requestedUrls.single())
+        assertEquals(
+            "https://api.github.com/search/repositories?q=fire+fox+archived%3Afalse+mirror%3Afalse&per_page=15",
+            http.requestedUrls.single(),
+        )
         assertEquals(2, results.size)
         assertEquals("owner/firefox", results[0].fullName)
         assertEquals("A browser", results[0].description)
         assertEquals(42, results[0].stars)
         assertNull(results[1].description)
+    }
+
+    @Test
+    fun checksActiveWorkflowRunsAndTreatsMissingActionsAsNotRunning() = runTest {
+        val http = FakeHttp()
+        http.responses += HttpResponse(
+            200,
+            """{"total_count":1,"workflow_runs":[{"id":1,"status":"in_progress"}]}""",
+        )
+        http.responses += HttpResponse(200, """{"total_count":0,"workflow_runs":[]}""")
+        http.responses += HttpResponse(404, "{}")
+        val client = GitHubClient(http)
+
+        assertTrue(client.hasActiveBuild("owner/app"))
+        assertFalse(client.hasActiveBuild("owner/app"))
+        assertFalse(client.hasActiveBuild("owner/other"))
+        assertEquals(
+            listOf(
+                "https://api.github.com/repos/owner/app/actions/runs?status=in_progress&per_page=1",
+                "https://api.github.com/repos/owner/app/actions/runs?status=in_progress&per_page=1",
+                "https://api.github.com/repos/owner/other/actions/runs?status=in_progress&per_page=1",
+            ),
+            http.requestedUrls,
+        )
     }
 
     @Test
