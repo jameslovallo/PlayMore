@@ -1,5 +1,7 @@
 package com.jameslovallo.updates.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,9 +15,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,11 +34,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -48,9 +52,12 @@ import com.jameslovallo.updates.R
 import com.jameslovallo.updates.ui.components.AppTile
 import com.jameslovallo.updates.ui.components.AppTopBar
 import com.jameslovallo.updates.ui.components.EmptyState
-import com.jameslovallo.updates.ui.components.GitHubTokenDialog
 import com.jameslovallo.updates.ui.components.SearchPanel
+import com.jameslovallo.updates.ui.components.SettingsSheet
 import com.jameslovallo.updates.ui.theme.UpdatesTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun UpdatesRoute(viewModel: UpdatesViewModel) {
@@ -72,6 +79,10 @@ fun UpdatesRoute(viewModel: UpdatesViewModel) {
         onMessageShown = viewModel::onMessageShown,
         onSaveToken = viewModel::onSaveToken,
         onClearToken = viewModel::onClearToken,
+        onExportApps = viewModel::exportAppsJson,
+        onExportFinished = viewModel::onExportFinished,
+        onSyncApps = viewModel::onSyncJson,
+        onSyncFileUnreadable = viewModel::onSyncFileUnreadable,
     )
 }
 
@@ -90,9 +101,48 @@ fun UpdatesScreen(
     onMessageShown: (Long) -> Unit,
     onSaveToken: (String) -> Unit,
     onClearToken: () -> Unit,
+    onExportApps: () -> String,
+    onExportFinished: (Boolean) -> Unit,
+    onSyncApps: (String) -> Unit,
+    onSyncFileUnreadable: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    var showTokenDialog by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = onExportApps()
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: error("No output stream")
+                        stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    }.isSuccess
+                }
+                onExportFinished(ok)
+            }
+        }
+    }
+    val syncLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (text == null) onSyncFileUnreadable() else onSyncApps(text)
+            }
+        }
+    }
     val currentMessage = state.message
     LaunchedEffect(currentMessage?.id) {
         if (currentMessage != null) {
@@ -110,7 +160,7 @@ fun UpdatesScreen(
                 onSearchOpen = onSearchOpen,
                 onSearchClose = onSearchClose,
                 onQueryChange = onQueryChange,
-                onTokenClick = { showTokenDialog = true },
+                onSettingsClick = { showSettings = true },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -138,17 +188,25 @@ fun UpdatesScreen(
         }
     }
 
-    if (showTokenDialog) {
-        GitHubTokenDialog(
+    if (showSettings) {
+        SettingsSheet(
             hasToken = state.hasGithubToken,
-            onDismiss = { showTokenDialog = false },
-            onSave = { token ->
+            onDismiss = { showSettings = false },
+            onSaveToken = { token ->
                 onSaveToken(token)
-                showTokenDialog = false
+                showSettings = false
             },
-            onClear = {
+            onClearToken = {
                 onClearToken()
-                showTokenDialog = false
+                showSettings = false
+            },
+            onExportApps = {
+                showSettings = false
+                exportLauncher.launch("play-more-apps.json")
+            },
+            onSyncApps = {
+                showSettings = false
+                syncLauncher.launch(arrayOf("*/*"))
             },
         )
     }
@@ -176,16 +234,16 @@ private fun UpdatesTopBar(
     onSearchOpen: () -> Unit,
     onSearchClose: () -> Unit,
     onQueryChange: (String) -> Unit,
-    onTokenClick: () -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     if (!state.isSearching) {
         AppTopBar(
             title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium) },
             actions = {
-                IconButton(onClick = onTokenClick) {
+                IconButton(onClick = onSettingsClick) {
                     Icon(
-                        imageVector = Icons.Rounded.AccountCircle,
-                        contentDescription = if (state.hasGithubToken) "GitHub token saved" else "Add GitHub token",
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
                         tint = if (state.hasGithubToken) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -288,6 +346,10 @@ private fun UpdatesScreenPreview() {
             onMessageShown = {},
             onSaveToken = {},
             onClearToken = {},
+            onExportApps = { "[]" },
+            onExportFinished = {},
+            onSyncApps = {},
+            onSyncFileUnreadable = {},
         )
     }
 }

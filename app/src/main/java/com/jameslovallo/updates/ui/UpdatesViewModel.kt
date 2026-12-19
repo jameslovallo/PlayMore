@@ -109,7 +109,12 @@ class UpdatesViewModel(
         UpdatesUiState(
             apps = apps.map { (app, building) ->
                 app.toTile(progress[app.repo], icons[app.repo]?.bitmap, building)
-            },
+            }.sortedWith(
+                compareBy(
+                    { it.repo.substringBefore('/').lowercase() },
+                    { it.name.lowercase() },
+                ),
+            ),
             isSearching = isSearching,
             query = searchQuery,
             directRepo = if (isSearching) RepoInput.parse(searchQuery) else null,
@@ -198,6 +203,21 @@ class UpdatesViewModel(
     fun onClearToken() {
         auth.clearToken()
         emitMessage("GitHub token removed")
+    }
+
+    /** Returns the tracked apps as JSON, ready to write to the user's selected file. */
+    fun exportAppsJson(): String = repository.exportJson()
+
+    fun onExportFinished(success: Boolean) {
+        emitMessage(if (success) "Apps exported" else "Could not export apps")
+    }
+
+    fun onSyncJson(text: String) {
+        viewModelScope.launch { repository.syncFromJson(text) }
+    }
+
+    fun onSyncFileUnreadable() {
+        emitMessage("Could not read apps file")
     }
 
     private fun emitMessage(text: String) {

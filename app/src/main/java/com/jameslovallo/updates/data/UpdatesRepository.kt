@@ -256,6 +256,48 @@ class UpdatesRepository(
         true
     }
 
+    /** Returns the tracked apps in the same JSON format that the local store uses. */
+    fun exportJson(): String = synchronized(saveLock) { AppJson.encode(_apps.value) }
+
+    /**
+     * Merges apps from an exported JSON file into the tracked list. Apps that are already tracked stay as they are.
+     * Newly added apps are checked against GitHub so their latest version shows up.
+     */
+    suspend fun syncFromJson(text: String) = withContext(ioDispatcher) {
+        val incoming = try {
+            AppJson.decode(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            _events.tryEmit("Could not read apps file")
+            return@withContext
+        }
+        val added = synchronized(saveLock) {
+            val known = _apps.value.mapTo(mutableSetOf()) { it.repo.lowercase() }
+            val fresh = incoming
+                .filter { known.add(it.repo.lowercase()) }
+                .map { app ->
+                    TrackedApp(repo = app.repo, name = app.name.ifBlank { app.repo.substringAfter('/') })
+                }
+            if (fresh.isNotEmpty()) commitApps { it + fresh }
+            fresh
+        }
+        if (added.isEmpty()) {
+            _events.tryEmit("No new apps in that file")
+            return@withContext
+        }
+        for (app in added) {
+            try {
+                checkAppInternal(app.repo, allowSilentInstall = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // One failing app must not stop the other checks.
+            }
+        }
+        _events.tryEmit(if (added.size == 1) "Synced 1 app from file" else "Synced ${added.size} apps from file")
+    }
+
     suspend fun removeApp(repo: String) = withContext(ioDispatcher) {
         val app = findApp(repo) ?: return@withContext
         commitApps { list -> list.filterNot { it.repo == app.repo } }
