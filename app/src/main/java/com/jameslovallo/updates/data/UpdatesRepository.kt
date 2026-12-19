@@ -11,6 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private data class PickedRelease(
@@ -52,6 +57,9 @@ class UpdatesRepository(
     private val _progress = MutableStateFlow<Map<String, UpdateProgress>>(emptyMap())
     val progress: StateFlow<Map<String, UpdateProgress>> = _progress.asStateFlow()
 
+    private val _runningBuilds = MutableStateFlow<Set<String>>(emptySet())
+    val runningBuilds: StateFlow<Set<String>> = _runningBuilds.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -80,9 +88,41 @@ class UpdatesRepository(
     suspend fun backgroundUpdate() {
         try {
             refreshAndCheck(allowSilentInstall = true)
+            refreshBuildStatus()
         } finally {
             updater.cleanup()
         }
+    }
+
+    /** Checks each tracked repo for a running GitHub Actions workflow. Failures keep the last known state. */
+    suspend fun refreshBuildStatus() = withContext(ioDispatcher) {
+        val apps = _apps.value
+        if (apps.isEmpty()) {
+            _runningBuilds.value = emptySet()
+            return@withContext
+        }
+        val previous = _runningBuilds.value
+        val gate = Semaphore(BUILD_CHECK_CONCURRENCY)
+        val results = coroutineScope {
+            apps.map { app ->
+                async {
+                    gate.withPermit {
+                        val running = try {
+                            github.hasActiveBuild(app.repo)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            app.repo.lowercase() in previous
+                        }
+                        app.repo.lowercase() to running
+                    }
+                }
+            }.awaitAll()
+        }
+        val current = _apps.value.map { it.repo.lowercase() }.toSet()
+        _runningBuilds.value = results
+            .filter { (repo, running) -> running && repo in current }
+            .mapTo(mutableSetOf()) { it.first }
     }
 
     private suspend fun checkAppInternal(repo: String, allowSilentInstall: Boolean): Boolean =
@@ -212,6 +252,7 @@ class UpdatesRepository(
         commitApps { it + added }
         _events.tryEmit("Added $canonical")
         updateApp(canonical, allowPermissionRequest = true)
+        refreshBuildStatus()
         true
     }
 
@@ -219,18 +260,42 @@ class UpdatesRepository(
         val app = findApp(repo) ?: return@withContext
         commitApps { list -> list.filterNot { it.repo == app.repo } }
         clearProgress(app.repo)
+        _runningBuilds.update { it - app.repo.lowercase() }
         _events.tryEmit("Removed ${app.name}")
     }
 
     suspend fun search(query: String): Result<List<RepoSearchResult>> = withContext(ioDispatcher) {
         try {
-            Result.success(github.search(query))
+            val candidates = github.search(query)
+            Result.success(filterReposWithApk(candidates))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+
+    /** Removes search candidates that have no published APK release. One extra GitHub call per candidate. */
+    private suspend fun filterReposWithApk(candidates: List<RepoSearchResult>): List<RepoSearchResult> =
+        coroutineScope {
+            if (candidates.isEmpty()) return@coroutineScope emptyList()
+            val gate = Semaphore(SEARCH_CHECK_CONCURRENCY)
+            val checked = candidates.map { candidate ->
+                async {
+                    gate.withPermit {
+                        val hasApk = try {
+                            AbiSelector.pickRelease(github.releases(candidate.fullName)) != null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: GitHubException) {
+                            if (e.code == 404) false else throw e
+                        }
+                        candidate to hasApk
+                    }
+                }
+            }.awaitAll()
+            checked.mapNotNull { (candidate, hasApk) -> candidate.takeIf { hasApk } }
+        }
 
     // ---- Install result from the system installer ----
 
@@ -436,4 +501,9 @@ class UpdatesRepository(
     }
 
     private fun lockFor(repo: String): Mutex = locks.getOrPut(repo.lowercase()) { Mutex() }
+
+    private companion object {
+        const val SEARCH_CHECK_CONCURRENCY = 4
+        const val BUILD_CHECK_CONCURRENCY = 4
+    }
 }

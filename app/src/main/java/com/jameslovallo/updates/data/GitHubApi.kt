@@ -22,13 +22,14 @@ interface HttpEngine {
     suspend fun download(url: String, dest: File, onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> })
 }
 
-class GitHubException(message: String) : Exception(message)
+class GitHubException(message: String, val code: Int? = null) : Exception(message)
 
 interface GitHubApi {
     /** Returns null when the repository does not exist (HTTP 404). */
     suspend fun repo(fullName: String): RepoInfo?
     suspend fun releases(repo: String): List<ReleaseInfo>
     suspend fun search(query: String): List<RepoSearchResult>
+    suspend fun hasActiveBuild(repo: String): Boolean
 }
 
 class GitHubClient(
@@ -50,7 +51,7 @@ class GitHubClient(
 
     override suspend fun releases(repo: String): List<ReleaseInfo> {
         val response = http.getText("$BASE_URL/repos/$repo/releases?per_page=20", authHeaders())
-        if (response.code == 404) throw GitHubException("Repository not found on GitHub")
+        if (response.code == 404) throw GitHubException("Repository not found on GitHub", 404)
         ensureOk(response)
         val array = JSONArray(response.body)
         return (0 until array.length()).mapNotNull { index ->
@@ -59,7 +60,8 @@ class GitHubClient(
     }
 
     override suspend fun search(query: String): List<RepoSearchResult> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val qualified = "${query.trim()} archived:false mirror:false"
+        val encoded = URLEncoder.encode(qualified, "UTF-8")
         val response = http.getText("$BASE_URL/search/repositories?q=$encoded&per_page=15", authHeaders())
         ensureOk(response)
         val items = JSONObject(response.body).optJSONArray("items") ?: return emptyList()
@@ -71,6 +73,17 @@ class GitHubClient(
                 stars = o.optInt("stargazers_count", 0),
             )
         }
+    }
+
+    override suspend fun hasActiveBuild(repo: String): Boolean {
+        val response = http.getText(
+            "$BASE_URL/repos/$repo/actions/runs?status=in_progress&per_page=1",
+            authHeaders(),
+        )
+        if (response.code == 404) return false
+        ensureOk(response)
+        val runs = JSONObject(response.body).optJSONArray("workflow_runs") ?: return false
+        return runs.length() > 0
     }
 
     private fun authHeaders(): Map<String, String> {
@@ -92,7 +105,7 @@ class GitHubClient(
             response.code == 422 -> "GitHub could not search for that text."
             else -> "GitHub request failed (HTTP ${response.code})."
         }
-        throw GitHubException(message)
+        throw GitHubException(message, response.code)
     }
 
     companion object {
@@ -156,6 +169,7 @@ class UrlConnectionHttpEngine : HttpEngine {
                 if (code !in 200..299) {
                     throw GitHubException(
                         if (code == 404) "Download not found (HTTP 404)." else "Download failed (HTTP $code).",
+                        code,
                     )
                 }
                 val total = connection.contentLengthLong.takeIf { it > 0 } ?: -1L
