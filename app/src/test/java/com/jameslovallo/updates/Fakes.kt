@@ -1,0 +1,98 @@
+package com.jameslovallo.updates
+
+import com.jameslovallo.updates.data.GitHubApi
+import com.jameslovallo.updates.data.ReleaseAsset
+import com.jameslovallo.updates.data.ReleaseInfo
+import com.jameslovallo.updates.data.RepoInfo
+import com.jameslovallo.updates.data.RepoSearchResult
+import com.jameslovallo.updates.data.TrackedApp
+import com.jameslovallo.updates.data.UpdateStage
+import com.jameslovallo.updates.update.ApkArchiveInfo
+import com.jameslovallo.updates.update.AppUpdater
+import com.jameslovallo.updates.update.InstalledInfo
+import com.jameslovallo.updates.update.PackageInspector
+import com.jameslovallo.updates.update.UpdateOutcome
+import java.io.File
+
+class FakeGitHub : GitHubApi {
+    val repos = mutableMapOf<String, RepoInfo>()
+    val releasesByRepo = mutableMapOf<String, List<ReleaseInfo>>()
+    var searchResults: List<RepoSearchResult> = emptyList()
+    var failure: Exception? = null
+    val searchQueries = mutableListOf<String>()
+
+    override suspend fun repo(fullName: String): RepoInfo? {
+        failure?.let { throw it }
+        return repos.entries.firstOrNull { it.key.equals(fullName, ignoreCase = true) }?.value
+    }
+
+    override suspend fun releases(repo: String): List<ReleaseInfo> {
+        failure?.let { throw it }
+        return releasesByRepo[repo.lowercase()].orEmpty()
+    }
+
+    override suspend fun search(query: String): List<RepoSearchResult> {
+        failure?.let { throw it }
+        searchQueries += query
+        return searchResults
+    }
+}
+
+class FakePackages : PackageInspector {
+    val installed = mutableMapOf<String, InstalledInfo>()
+    val signedByUpdateKey = mutableSetOf<String>()
+    var abis: List<String> = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+
+    override fun installedInfo(packageName: String): InstalledInfo? = installed[packageName]
+
+    override fun archiveInfo(apkFile: File): ApkArchiveInfo? = null
+
+    override fun isSignedByUpdateKey(packageName: String): Boolean = packageName in signedByUpdateKey
+
+    override fun deviceAbis(): List<String> = abis
+}
+
+class FakeUpdater : AppUpdater {
+    var silent = false
+    val calls = mutableListOf<Call>()
+    var outcome: (TrackedApp, String, ReleaseAsset) -> UpdateOutcome =
+        { _, _, _ -> UpdateOutcome.Failed("no outcome configured") }
+    var cleanups = 0
+
+    class Call(
+        val app: TrackedApp,
+        val assetKey: String,
+        val asset: ReleaseAsset,
+        val allowPermissionRequest: Boolean,
+    )
+
+    override fun canInstallSilently(): Boolean = silent
+
+    override suspend fun update(
+        app: TrackedApp,
+        assetKey: String,
+        asset: ReleaseAsset,
+        onStage: (UpdateStage) -> Unit,
+        allowPermissionRequest: Boolean,
+    ): UpdateOutcome {
+        calls += Call(app, assetKey, asset, allowPermissionRequest)
+        onStage(UpdateStage.DOWNLOADING)
+        onStage(UpdateStage.INSTALLING)
+        return outcome(app, assetKey, asset)
+    }
+
+    override fun cleanup() {
+        cleanups += 1
+    }
+}
+
+fun asset(name: String, id: Long, url: String = "https://example.test/$name") =
+    ReleaseAsset(id = id, name = name, size = 1234, downloadUrl = url)
+
+fun release(
+    id: Long,
+    tag: String,
+    vararg assets: ReleaseAsset,
+    prerelease: Boolean = false,
+    draft: Boolean = false,
+) = ReleaseInfo(id = id, tagName = tag, draft = draft, prerelease = prerelease, assets = assets.toList())
