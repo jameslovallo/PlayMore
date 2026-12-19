@@ -18,7 +18,7 @@ data class HttpResponse(
 
 /** Thin HTTP boundary so GitHub calls can be replaced with a fake in unit tests. */
 interface HttpEngine {
-    suspend fun getText(url: String): HttpResponse
+    suspend fun getText(url: String, headers: Map<String, String> = emptyMap()): HttpResponse
     suspend fun download(url: String, dest: File, onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> })
 }
 
@@ -31,10 +31,13 @@ interface GitHubApi {
     suspend fun search(query: String): List<RepoSearchResult>
 }
 
-class GitHubClient(private val http: HttpEngine) : GitHubApi {
+class GitHubClient(
+    private val http: HttpEngine,
+    private val tokenProvider: () -> String? = { null },
+) : GitHubApi {
 
     override suspend fun repo(fullName: String): RepoInfo? {
-        val response = http.getText("$BASE_URL/repos/$fullName")
+        val response = http.getText("$BASE_URL/repos/$fullName", authHeaders())
         if (response.code == 404) return null
         ensureOk(response)
         val o = JSONObject(response.body)
@@ -46,7 +49,7 @@ class GitHubClient(private val http: HttpEngine) : GitHubApi {
     }
 
     override suspend fun releases(repo: String): List<ReleaseInfo> {
-        val response = http.getText("$BASE_URL/repos/$repo/releases?per_page=20")
+        val response = http.getText("$BASE_URL/repos/$repo/releases?per_page=20", authHeaders())
         if (response.code == 404) throw GitHubException("Repository not found on GitHub")
         ensureOk(response)
         val array = JSONArray(response.body)
@@ -57,7 +60,7 @@ class GitHubClient(private val http: HttpEngine) : GitHubApi {
 
     override suspend fun search(query: String): List<RepoSearchResult> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val response = http.getText("$BASE_URL/search/repositories?q=$encoded&per_page=15")
+        val response = http.getText("$BASE_URL/search/repositories?q=$encoded&per_page=15", authHeaders())
         ensureOk(response)
         val items = JSONObject(response.body).optJSONArray("items") ?: return emptyList()
         return (0 until items.length()).mapNotNull { index ->
@@ -70,12 +73,21 @@ class GitHubClient(private val http: HttpEngine) : GitHubApi {
         }
     }
 
+    private fun authHeaders(): Map<String, String> {
+        val token = tokenProvider()?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+        return mapOf("Authorization" to "Bearer $token")
+    }
+
     private fun ensureOk(response: HttpResponse) {
         if (response.code in 200..299) return
         val remaining = response.headers["x-ratelimit-remaining"]
+        val hasToken = !tokenProvider().isNullOrBlank()
         val message = when {
+            response.code == 401 ->
+                "GitHub did not accept the token. Tap the account icon to add a new token."
             (response.code == 403 || response.code == 429) && remaining == "0" ->
-                "GitHub rate limit reached. Try again later."
+                if (hasToken) "GitHub rate limit reached. Try again later."
+                else "GitHub rate limit reached. Tap the account icon to add a token, or try again later."
             response.code == 403 -> "GitHub refused the request (HTTP 403)."
             response.code == 422 -> "GitHub could not search for that text."
             else -> "GitHub request failed (HTTP ${response.code})."
@@ -119,8 +131,8 @@ class GitHubClient(private val http: HttpEngine) : GitHubApi {
 
 /** Real HTTP using HttpURLConnection, so the app needs no HTTP library. */
 class UrlConnectionHttpEngine : HttpEngine {
-    override suspend fun getText(url: String): HttpResponse = withContext(Dispatchers.IO) {
-        val connection = open(url, "application/vnd.github+json", 15_000, 30_000)
+    override suspend fun getText(url: String, headers: Map<String, String>): HttpResponse = withContext(Dispatchers.IO) {
+        val connection = open(url, "application/vnd.github+json", 15_000, 30_000, headers)
         try {
             val code = connection.responseCode
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -166,7 +178,13 @@ class UrlConnectionHttpEngine : HttpEngine {
             }
         }
 
-    private fun open(url: String, accept: String, connectTimeoutMs: Int, readTimeoutMs: Int): HttpURLConnection =
+    private fun open(
+        url: String,
+        accept: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectTimeoutMs
@@ -174,5 +192,6 @@ class UrlConnectionHttpEngine : HttpEngine {
             instanceFollowRedirects = true
             setRequestProperty("Accept", accept)
             setRequestProperty("User-Agent", GitHubClient.USER_AGENT)
+            headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
 }

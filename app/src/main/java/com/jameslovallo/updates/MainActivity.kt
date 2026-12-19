@@ -13,10 +13,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as UpdatesApp).container.repository
+        val container = (application as UpdatesApp).container
         setContent {
             UpdatesTheme {
-                val viewModel: UpdatesViewModel = viewModel(factory = UpdatesViewModel.factory(repository))
+                val viewModel: UpdatesViewModel = viewModel(
+                    factory = UpdatesViewModel.factory(container.repository, container.githubAuth),
+                )
                 UpdatesRoute(viewModel)
             }
         }

@@ -3,7 +3,9 @@ package com.jameslovallo.updates
 import android.content.Context
 import com.jameslovallo.updates.data.AppStore
 import com.jameslovallo.updates.data.GitHubApi
+import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.GitHubClient
+import com.jameslovallo.updates.data.SharedPreferencesGitHubAuth
 import com.jameslovallo.updates.data.UpdatesRepository
 import com.jameslovallo.updates.data.UrlConnectionHttpEngine
 import com.jameslovallo.updates.update.AndroidApkInstaller
@@ -20,7 +22,8 @@ class AppContainer(context: Context) {
     private val workDir = File(appContext.cacheDir, "updates-tmp")
 
     private val http = UrlConnectionHttpEngine()
-    val github: GitHubApi = GitHubClient(http)
+    val githubAuth: GitHubAuth = SharedPreferencesGitHubAuth(appContext)
+    val github: GitHubApi = GitHubClient(http) { githubAuth.token() }
     private val packages = AndroidPackageInspector(appContext)
     private val installer = AndroidApkInstaller(appContext, ShizukuShell(), SessionInstaller(appContext))
     private val updater = UpdateEngine(

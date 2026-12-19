@@ -1,6 +1,7 @@
 package com.jameslovallo.updates
 
 import com.jameslovallo.updates.data.GitHubApi
+import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.ReleaseAsset
 import com.jameslovallo.updates.data.ReleaseInfo
 import com.jameslovallo.updates.data.RepoInfo
@@ -13,6 +14,26 @@ import com.jameslovallo.updates.update.InstalledInfo
 import com.jameslovallo.updates.update.PackageInspector
 import com.jameslovallo.updates.update.UpdateOutcome
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+class FakeGitHubAuth(initialToken: String? = null) : GitHubAuth {
+    private val _hasToken = MutableStateFlow(!initialToken.isNullOrBlank())
+    override val hasToken: StateFlow<Boolean> = _hasToken
+    var storedToken: String? = initialToken
+
+    override fun token(): String? = storedToken
+
+    override fun saveToken(token: String) {
+        storedToken = token.trim()
+        _hasToken.value = storedToken!!.isNotEmpty()
+    }
+
+    override fun clearToken() {
+        storedToken = null
+        _hasToken.value = false
+    }
+}
 
 class FakeGitHub : GitHubApi {
     val repos = mutableMapOf<String, RepoInfo>()

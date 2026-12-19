@@ -13,9 +13,11 @@ class GitHubClientTest {
     private class FakeHttp : HttpEngine {
         val responses = ArrayDeque<HttpResponse>()
         val requestedUrls = mutableListOf<String>()
+        val requestedHeaders = mutableListOf<Map<String, String>>()
 
-        override suspend fun getText(url: String): HttpResponse {
+        override suspend fun getText(url: String, headers: Map<String, String>): HttpResponse {
             requestedUrls += url
+            requestedHeaders += headers
             return responses.removeFirst()
         }
 
@@ -104,9 +106,19 @@ class GitHubClientTest {
     fun reportsRateLimitAndHttpErrorsWithReadableMessages() = runTest {
         val http = FakeHttp()
         http.responses += HttpResponse(403, "{}", mapOf("x-ratelimit-remaining" to "0"))
+        http.responses += HttpResponse(403, "{}", mapOf("x-ratelimit-remaining" to "0"))
         http.responses += HttpResponse(500, "oops")
-        val client = GitHubClient(http)
+        var token: String? = null
+        val client = GitHubClient(http) { token }
 
+        try {
+            client.releases("owner/app")
+            fail("expected GitHubException")
+        } catch (e: GitHubException) {
+            assertEquals("GitHub rate limit reached. Tap the account icon to add a token, or try again later.", e.message)
+        }
+
+        token = "ghp_test_token"
         try {
             client.releases("owner/app")
             fail("expected GitHubException")
@@ -119,6 +131,30 @@ class GitHubClientTest {
             fail("expected GitHubException")
         } catch (e: GitHubException) {
             assertEquals("GitHub request failed (HTTP 500).", e.message)
+        }
+    }
+
+    @Test
+    fun addsBearerTokenAndReportsRejectedToken() = runTest {
+        val http = FakeHttp()
+        http.responses += HttpResponse(200, "{}")
+        http.responses += HttpResponse(200, "{}")
+        http.responses += HttpResponse(401, "{}")
+        var token: String? = null
+        val client = GitHubClient(http) { token }
+
+        client.repo("owner/app")
+        token = "  ghp_test_token  "
+        client.repo("owner/app")
+
+        assertTrue(http.requestedHeaders[0].isEmpty())
+        assertEquals("Bearer ghp_test_token", http.requestedHeaders[1]["Authorization"])
+
+        try {
+            client.releases("owner/app")
+            fail("expected GitHubException")
+        } catch (e: GitHubException) {
+            assertEquals("GitHub did not accept the token. Tap the account icon to add a new token.", e.message)
         }
     }
 }

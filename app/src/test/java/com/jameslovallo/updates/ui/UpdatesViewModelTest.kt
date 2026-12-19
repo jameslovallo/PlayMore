@@ -1,6 +1,7 @@
 package com.jameslovallo.updates.ui
 
 import com.jameslovallo.updates.FakeGitHub
+import com.jameslovallo.updates.FakeGitHubAuth
 import com.jameslovallo.updates.FakePackages
 import com.jameslovallo.updates.FakeUpdater
 import com.jameslovallo.updates.asset
@@ -49,6 +50,7 @@ class UpdatesViewModelTest {
         val github: FakeGitHub,
         val packages: FakePackages,
         val updater: FakeUpdater,
+        val auth: FakeGitHubAuth,
         val repository: UpdatesRepository,
         val viewModel: UpdatesViewModel,
     )
@@ -59,12 +61,13 @@ class UpdatesViewModelTest {
         val github = FakeGitHub()
         val packages = FakePackages()
         val updater = FakeUpdater()
+        val auth = FakeGitHubAuth()
         val repository = UpdatesRepository(store, github, updater, packages, StandardTestDispatcher(testScheduler))
         val noIcons = object : IconLoader {
             override fun load(path: String) = null
         }
-        val viewModel = UpdatesViewModel(repository, noIcons, StandardTestDispatcher(testScheduler))
-        return Fixture(github, packages, updater, repository, viewModel)
+        val viewModel = UpdatesViewModel(repository, noIcons, auth, StandardTestDispatcher(testScheduler))
+        return Fixture(github, packages, updater, auth, repository, viewModel)
     }
 
     /** uiState uses WhileSubscribed, so a collector keeps the state hot for the length of the test. */
@@ -262,5 +265,31 @@ class UpdatesViewModelTest {
         assertEquals("1.0", tile.version)
         assertFalse(tile.updateAvailable)
         assertNull(tile.stage)
+    }
+
+    @Test
+    fun savingAndClearingGitHubTokenUpdatesStateAndAuth() = withMain {
+        val f = fixture()
+        collectState(f.viewModel)
+        advanceUntilIdle()
+        assertFalse(f.viewModel.uiState.value.hasGithubToken)
+
+        f.viewModel.onSaveToken("  ghp_secret  ")
+        advanceUntilIdle()
+
+        assertEquals("ghp_secret", f.auth.token())
+        var state = f.viewModel.uiState.value
+        assertTrue(state.hasGithubToken)
+        assertEquals("GitHub token saved", state.message?.text)
+
+        f.viewModel.onMessageShown(state.message!!.id)
+        advanceUntilIdle()
+        f.viewModel.onClearToken()
+        advanceUntilIdle()
+
+        assertNull(f.auth.token())
+        state = f.viewModel.uiState.value
+        assertFalse(state.hasGithubToken)
+        assertEquals("GitHub token removed", state.message?.text)
     }
 }

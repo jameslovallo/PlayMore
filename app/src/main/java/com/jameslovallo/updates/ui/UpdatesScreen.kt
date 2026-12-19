@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -29,7 +30,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -45,6 +48,7 @@ import com.jameslovallo.updates.R
 import com.jameslovallo.updates.ui.components.AppTile
 import com.jameslovallo.updates.ui.components.AppTopBar
 import com.jameslovallo.updates.ui.components.EmptyState
+import com.jameslovallo.updates.ui.components.GitHubTokenDialog
 import com.jameslovallo.updates.ui.components.SearchPanel
 import com.jameslovallo.updates.ui.theme.UpdatesTheme
 
@@ -66,6 +70,8 @@ fun UpdatesRoute(viewModel: UpdatesViewModel) {
         onRemoveConfirmed = viewModel::onRemoveConfirmed,
         onRemoveDismissed = viewModel::onRemoveDismissed,
         onMessageShown = viewModel::onMessageShown,
+        onSaveToken = viewModel::onSaveToken,
+        onClearToken = viewModel::onClearToken,
     )
 }
 
@@ -82,8 +88,11 @@ fun UpdatesScreen(
     onRemoveConfirmed: () -> Unit,
     onRemoveDismissed: () -> Unit,
     onMessageShown: (Long) -> Unit,
+    onSaveToken: (String) -> Unit,
+    onClearToken: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showTokenDialog by remember { mutableStateOf(false) }
     val currentMessage = state.message
     LaunchedEffect(currentMessage?.id) {
         if (currentMessage != null) {
@@ -101,6 +110,7 @@ fun UpdatesScreen(
                 onSearchOpen = onSearchOpen,
                 onSearchClose = onSearchClose,
                 onQueryChange = onQueryChange,
+                onTokenClick = { showTokenDialog = true },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -128,6 +138,21 @@ fun UpdatesScreen(
         }
     }
 
+    if (showTokenDialog) {
+        GitHubTokenDialog(
+            hasToken = state.hasGithubToken,
+            onDismiss = { showTokenDialog = false },
+            onSave = { token ->
+                onSaveToken(token)
+                showTokenDialog = false
+            },
+            onClear = {
+                onClearToken()
+                showTokenDialog = false
+            },
+        )
+    }
+
     val removeRepo = state.confirmRemove
     if (removeRepo != null) {
         val name = state.apps.firstOrNull { it.repo == removeRepo }?.name ?: removeRepo
@@ -151,11 +176,23 @@ private fun UpdatesTopBar(
     onSearchOpen: () -> Unit,
     onSearchClose: () -> Unit,
     onQueryChange: (String) -> Unit,
+    onTokenClick: () -> Unit,
 ) {
     if (!state.isSearching) {
         AppTopBar(
             title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium) },
             actions = {
+                IconButton(onClick = onTokenClick) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountCircle,
+                        contentDescription = if (state.hasGithubToken) "GitHub token saved" else "Add GitHub token",
+                        tint = if (state.hasGithubToken) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
                 IconButton(onClick = onSearchOpen) {
                     Icon(imageVector = Icons.Rounded.Search, contentDescription = "Find apps by GitHub repo")
                 }
@@ -249,6 +286,8 @@ private fun UpdatesScreenPreview() {
             onRemoveConfirmed = {},
             onRemoveDismissed = {},
             onMessageShown = {},
+            onSaveToken = {},
+            onClearToken = {},
         )
     }
 }

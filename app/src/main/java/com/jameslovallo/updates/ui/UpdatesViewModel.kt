@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.RepoInput
 import com.jameslovallo.updates.data.RepoSearchResult
 import com.jameslovallo.updates.data.TrackedApp
@@ -64,6 +65,7 @@ data class UpdatesUiState(
     val searchError: String? = null,
     val message: UiMessage? = null,
     val confirmRemove: String? = null,
+    val hasGithubToken: Boolean = false,
 )
 
 private data class SearchState(
@@ -79,6 +81,7 @@ private data class LoadedIcon(val path: String, val bitmap: ImageBitmap)
 class UpdatesViewModel(
     private val repository: UpdatesRepository,
     private val iconLoader: IconLoader,
+    private val auth: GitHubAuth,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -109,16 +112,13 @@ class UpdatesViewModel(
         )
     }
 
-    val uiState: StateFlow<UpdatesUiState> = combine(coreState, message, confirmRemove) { state, msg, remove ->
-        state.copy(message = msg, confirmRemove = remove)
+    val uiState: StateFlow<UpdatesUiState> = combine(coreState, message, confirmRemove, auth.hasToken) { state, msg, remove, hasToken ->
+        state.copy(message = msg, confirmRemove = remove, hasGithubToken = hasToken)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UpdatesUiState())
 
     init {
         viewModelScope.launch {
-            repository.events.collect { text ->
-                nextMessageId += 1
-                message.value = UiMessage(nextMessageId, text)
-            }
+            repository.events.collect { text -> emitMessage(text) }
         }
         viewModelScope.launch {
             repository.apps.collect { apps -> syncIcons(apps) }
@@ -181,6 +181,23 @@ class UpdatesViewModel(
         if (message.value?.id == id) message.value = null
     }
 
+    fun onSaveToken(token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) return
+        auth.saveToken(clean)
+        emitMessage("GitHub token saved")
+    }
+
+    fun onClearToken() {
+        auth.clearToken()
+        emitMessage("GitHub token removed")
+    }
+
+    private fun emitMessage(text: String) {
+        nextMessageId += 1
+        message.value = UiMessage(nextMessageId, text)
+    }
+
     /** Called when the app comes back to the foreground, to pick up installs or uninstalls done elsewhere. */
     fun onResume() {
         viewModelScope.launch { repository.refreshInstalled() }
@@ -238,8 +255,8 @@ class UpdatesViewModel(
     companion object {
         private const val DEBOUNCE_MS = 400L
 
-        fun factory(repository: UpdatesRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { UpdatesViewModel(repository, FileIconLoader()) }
+        fun factory(repository: UpdatesRepository, auth: GitHubAuth): ViewModelProvider.Factory = viewModelFactory {
+            initializer { UpdatesViewModel(repository, FileIconLoader(), auth) }
         }
     }
 }
