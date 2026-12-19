@@ -1,0 +1,245 @@
+package com.jameslovallo.updates.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.jameslovallo.updates.data.RepoInput
+import com.jameslovallo.updates.data.RepoSearchResult
+import com.jameslovallo.updates.data.TrackedApp
+import com.jameslovallo.updates.data.UpdateProgress
+import com.jameslovallo.updates.data.UpdateStage
+import com.jameslovallo.updates.data.UpdatesRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Loads a saved app icon. Kept as an interface so the ViewModel can be tested on the JVM. */
+interface IconLoader {
+    fun load(path: String): ImageBitmap?
+}
+
+class FileIconLoader : IconLoader {
+    override fun load(path: String): ImageBitmap? =
+        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+}
+
+data class UiMessage(val id: Long, val text: String)
+
+data class AppTileUi(
+    val repo: String,
+    val name: String,
+    val version: String,
+    val icon: ImageBitmap? = null,
+    val updateAvailable: Boolean = false,
+    val stage: UpdateStage? = null,
+    val error: String? = null,
+)
+
+data class UpdatesUiState(
+    val apps: List<AppTileUi> = emptyList(),
+    val isSearching: Boolean = false,
+    val query: String = "",
+    val directRepo: String? = null,
+    val searchResults: List<RepoSearchResult> = emptyList(),
+    val isSearchLoading: Boolean = false,
+    val searchError: String? = null,
+    val message: UiMessage? = null,
+    val confirmRemove: String? = null,
+)
+
+private data class SearchState(
+    val query: String = "",
+    val results: List<RepoSearchResult> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+private data class LoadedIcon(val path: String, val bitmap: ImageBitmap)
+
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+class UpdatesViewModel(
+    private val repository: UpdatesRepository,
+    private val iconLoader: IconLoader,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val query = MutableStateFlow("")
+    private val searching = MutableStateFlow(false)
+    private val searchState = MutableStateFlow(SearchState())
+    private val icons = MutableStateFlow<Map<String, LoadedIcon>>(emptyMap())
+    private val message = MutableStateFlow<UiMessage?>(null)
+    private val confirmRemove = MutableStateFlow<String?>(null)
+    private var nextMessageId = 0L
+
+    private val coreState = combine(
+        repository.apps,
+        repository.progress,
+        icons,
+        searching,
+        searchState,
+    ) { apps, progress, icons, isSearching, search ->
+        val searchQuery = if (isSearching) search.query else ""
+        UpdatesUiState(
+            apps = apps.map { app -> app.toTile(progress[app.repo], icons[app.repo]?.bitmap) },
+            isSearching = isSearching,
+            query = searchQuery,
+            directRepo = if (isSearching) RepoInput.parse(searchQuery) else null,
+            searchResults = search.results,
+            isSearchLoading = search.loading,
+            searchError = search.error,
+        )
+    }
+
+    val uiState: StateFlow<UpdatesUiState> = combine(coreState, message, confirmRemove) { state, msg, remove ->
+        state.copy(message = msg, confirmRemove = remove)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UpdatesUiState())
+
+    init {
+        viewModelScope.launch {
+            repository.events.collect { text ->
+                nextMessageId += 1
+                message.value = UiMessage(nextMessageId, text)
+            }
+        }
+        viewModelScope.launch {
+            repository.apps.collect { apps -> syncIcons(apps) }
+        }
+        viewModelScope.launch {
+            searching
+                .flatMapLatest { isSearching -> if (isSearching) query.debounce(DEBOUNCE_MS).distinctUntilChanged() else flowOf("") }
+                .collectLatest { text -> runSearch(text) }
+        }
+        viewModelScope.launch {
+            repository.refreshAndCheck(allowSilentInstall = true)
+        }
+    }
+
+    fun onSearchOpen() {
+        query.value = ""
+        searchState.value = SearchState()
+        searching.value = true
+    }
+
+    fun onSearchClose() {
+        searching.value = false
+        query.value = ""
+        searchState.value = SearchState()
+    }
+
+    fun onQueryChange(text: String) {
+        query.value = text
+        if (text.isBlank() || RepoInput.parse(text) != null) {
+            searchState.value = SearchState(query = text)
+        } else {
+            searchState.update { it.copy(query = text) }
+        }
+    }
+
+    fun onAddRepo(input: String) {
+        onSearchClose()
+        viewModelScope.launch { repository.addApp(input) }
+    }
+
+    fun onAppClick(repo: String) {
+        viewModelScope.launch { repository.updateApp(repo) }
+    }
+
+    fun onAppLongPress(repo: String) {
+        confirmRemove.value = repo
+    }
+
+    fun onRemoveConfirmed() {
+        val repo = confirmRemove.value ?: return
+        confirmRemove.value = null
+        viewModelScope.launch { repository.removeApp(repo) }
+    }
+
+    fun onRemoveDismissed() {
+        confirmRemove.value = null
+    }
+
+    fun onMessageShown(id: Long) {
+        if (message.value?.id == id) message.value = null
+    }
+
+    /** Called when the app comes back to the foreground, to pick up installs or uninstalls done elsewhere. */
+    fun onResume() {
+        viewModelScope.launch { repository.refreshInstalled() }
+    }
+
+    private suspend fun runSearch(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() || !searching.value) {
+            searchState.value = SearchState(query = raw)
+            return
+        }
+        // "owner/name" and GitHub URLs are handled by the direct-add row; no repo search is needed.
+        if (RepoInput.parse(text) != null) {
+            searchState.value = SearchState(query = text)
+            return
+        }
+        searchState.value = SearchState(query = text, loading = true)
+        val result = repository.search(text)
+        if (!searching.value || query.value.trim() != text) return
+        searchState.value = result.fold(
+            onSuccess = { SearchState(query = text, results = it) },
+            onFailure = {
+                SearchState(
+                    query = text,
+                    error = it.message?.takeIf { message -> message.isNotBlank() } ?: "Search failed",
+                )
+            },
+        )
+    }
+
+    private suspend fun syncIcons(apps: List<TrackedApp>) {
+        val wanted = apps.mapNotNull { app -> app.iconFile?.let { app.repo to it } }.toMap()
+        icons.update { current -> current.filterKeys { it in wanted.keys } }
+        for ((repo, path) in wanted) {
+            if (icons.value[repo]?.path == path) continue
+            val bitmap = withContext(ioDispatcher) { iconLoader.load(path) }
+            if (bitmap == null) {
+                icons.update { it - repo }
+            } else {
+                icons.update { it + (repo to LoadedIcon(path, bitmap)) }
+            }
+        }
+    }
+
+    private fun TrackedApp.toTile(progress: UpdateProgress?, icon: ImageBitmap?): AppTileUi = AppTileUi(
+        repo = repo,
+        name = name,
+        version = versionName ?: "Not installed",
+        icon = icon,
+        updateAvailable = updateAvailable,
+        stage = progress?.stage,
+        error = progress?.error,
+    )
+
+    companion object {
+        private const val DEBOUNCE_MS = 400L
+
+        fun factory(repository: UpdatesRepository): ViewModelProvider.Factory = viewModelFactory {
+            initializer { UpdatesViewModel(repository, FileIconLoader()) }
+        }
+    }
+}

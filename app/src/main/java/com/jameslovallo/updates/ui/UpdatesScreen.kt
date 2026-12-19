@@ -1,0 +1,254 @@
+package com.jameslovallo.updates.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jameslovallo.updates.R
+import com.jameslovallo.updates.ui.components.AppTile
+import com.jameslovallo.updates.ui.components.AppTopBar
+import com.jameslovallo.updates.ui.components.EmptyState
+import com.jameslovallo.updates.ui.components.SearchPanel
+import com.jameslovallo.updates.ui.theme.UpdatesTheme
+
+@Composable
+fun UpdatesRoute(viewModel: UpdatesViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onResume()
+        onPauseOrDispose { }
+    }
+    UpdatesScreen(
+        state = state,
+        onSearchOpen = viewModel::onSearchOpen,
+        onSearchClose = viewModel::onSearchClose,
+        onQueryChange = viewModel::onQueryChange,
+        onAddRepo = viewModel::onAddRepo,
+        onAppClick = viewModel::onAppClick,
+        onAppLongPress = viewModel::onAppLongPress,
+        onRemoveConfirmed = viewModel::onRemoveConfirmed,
+        onRemoveDismissed = viewModel::onRemoveDismissed,
+        onMessageShown = viewModel::onMessageShown,
+    )
+}
+
+/** Stateless screen: one grid of tracked apps, or the search panel while the search icon is active. */
+@Composable
+fun UpdatesScreen(
+    state: UpdatesUiState,
+    onSearchOpen: () -> Unit,
+    onSearchClose: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onAddRepo: (String) -> Unit,
+    onAppClick: (String) -> Unit,
+    onAppLongPress: (String) -> Unit,
+    onRemoveConfirmed: () -> Unit,
+    onRemoveDismissed: () -> Unit,
+    onMessageShown: (Long) -> Unit,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val currentMessage = state.message
+    LaunchedEffect(currentMessage?.id) {
+        if (currentMessage != null) {
+            snackbarHostState.showSnackbar(currentMessage.text)
+            onMessageShown(currentMessage.id)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            UpdatesTopBar(
+                state = state,
+                onSearchOpen = onSearchOpen,
+                onSearchClose = onSearchClose,
+                onQueryChange = onQueryChange,
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when {
+                state.isSearching -> SearchPanel(
+                    query = state.query,
+                    directRepo = state.directRepo,
+                    results = state.searchResults,
+                    loading = state.isSearchLoading,
+                    error = state.searchError,
+                    addedRepos = state.apps.map { it.repo.lowercase() }.toSet(),
+                    onAdd = onAddRepo,
+                )
+
+                state.apps.isEmpty() -> EmptyState()
+
+                else -> AppsGrid(
+                    apps = state.apps,
+                    onAppClick = onAppClick,
+                    onAppLongPress = onAppLongPress,
+                )
+            }
+        }
+    }
+
+    val removeRepo = state.confirmRemove
+    if (removeRepo != null) {
+        val name = state.apps.firstOrNull { it.repo == removeRepo }?.name ?: removeRepo
+        AlertDialog(
+            onDismissRequest = onRemoveDismissed,
+            title = { Text("Remove app?") },
+            text = { Text("Stop tracking $name. The app stays installed on the device.") },
+            confirmButton = {
+                TextButton(onClick = onRemoveConfirmed) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = onRemoveDismissed) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun UpdatesTopBar(
+    state: UpdatesUiState,
+    onSearchOpen: () -> Unit,
+    onSearchClose: () -> Unit,
+    onQueryChange: (String) -> Unit,
+) {
+    if (!state.isSearching) {
+        AppTopBar(
+            title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium) },
+            actions = {
+                IconButton(onClick = onSearchOpen) {
+                    Icon(imageVector = Icons.Rounded.Search, contentDescription = "Find apps by GitHub repo")
+                }
+            },
+        )
+        return
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    AppTopBar(
+        navigationIcon = {
+            IconButton(onClick = onSearchClose) {
+                Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close search")
+            }
+        },
+        title = {
+            TextField(
+                value = state.query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                placeholder = { Text("Search GitHub repos") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(imageVector = Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+            )
+        },
+    )
+}
+
+@Composable
+private fun AppsGrid(
+    apps: List<AppTileUi>,
+    onAppClick: (String) -> Unit,
+    onAppLongPress: (String) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 132.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(items = apps, key = { it.repo }) { app ->
+            AppTile(
+                tile = app,
+                onClick = { onAppClick(app.repo) },
+                onLongClick = { onAppLongPress(app.repo) },
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 380, heightDp = 640)
+@Composable
+private fun UpdatesScreenPreview() {
+    UpdatesTheme {
+        UpdatesScreen(
+            state = UpdatesUiState(
+                apps = listOf(
+                    AppTileUi(repo = "owner/one", name = "Example App", version = "2.4.1", updateAvailable = true),
+                    AppTileUi(repo = "owner/two", name = "Another App", version = "1.0.0"),
+                    AppTileUi(repo = "owner/three", name = "Third App", version = "Not installed"),
+                ),
+            ),
+            onSearchOpen = {},
+            onSearchClose = {},
+            onQueryChange = {},
+            onAddRepo = {},
+            onAppClick = {},
+            onAppLongPress = {},
+            onRemoveConfirmed = {},
+            onRemoveDismissed = {},
+            onMessageShown = {},
+        )
+    }
+}
