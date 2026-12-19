@@ -1,0 +1,439 @@
+package com.jameslovallo.updates.data
+
+import android.content.pm.PackageInstaller
+import com.jameslovallo.updates.update.AbiSelector
+import com.jameslovallo.updates.update.AppUpdater
+import com.jameslovallo.updates.update.AssetChoice
+import com.jameslovallo.updates.update.InstallMeta
+import com.jameslovallo.updates.update.PackageInspector
+import com.jameslovallo.updates.update.UpdateOutcome
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+
+private data class PickedRelease(
+    val release: ReleaseInfo,
+    val asset: ReleaseAsset,
+    val assetKey: String,
+)
+
+private sealed interface PickResult {
+    data class Ok(val picked: PickedRelease) : PickResult
+    data class Failed(val message: String) : PickResult
+}
+
+/**
+ * Holds the tracked apps and runs the check/update flow. All state changes go through this class, so the UI
+ * only has to observe [apps] and [progress]. Network, disk and package-manager work runs on Dispatchers.IO.
+ */
+class UpdatesRepository(
+    private val store: AppStore,
+    private val github: GitHubApi,
+    private val updater: AppUpdater,
+    private val packages: PackageInspector,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val saveLock = Any()
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    private val _apps = MutableStateFlow(store.load())
+    val apps: StateFlow<List<TrackedApp>> = _apps.asStateFlow()
+
+    private val _progress = MutableStateFlow<Map<String, UpdateProgress>>(emptyMap())
+    val progress: StateFlow<Map<String, UpdateProgress>> = _progress.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    // ---- Checks ----
+
+    /** Reads installed versions and finishes any pending system install whose result broadcast was missed. */
+    suspend fun refreshInstalled() = withContext(ioDispatcher) {
+        commitApps { list -> list.map { reconcile(it) } }
+    }
+
+    /** Foreground start: refresh installed state, then check every app. Silent installs happen only if Shizuku allows. */
+    suspend fun refreshAndCheck(allowSilentInstall: Boolean) {
+        refreshInstalled()
+        for (app in _apps.value) {
+            try {
+                checkAppInternal(app.repo, allowSilentInstall)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A single failing app must not stop the other checks.
+            }
+        }
+    }
+
+    /** Background worker: check every app and silently install updates when Shizuku permission is granted. */
+    suspend fun backgroundUpdate() {
+        try {
+            refreshAndCheck(allowSilentInstall = true)
+        } finally {
+            updater.cleanup()
+        }
+    }
+
+    private suspend fun checkAppInternal(repo: String, allowSilentInstall: Boolean): Boolean =
+        withContext(ioDispatcher) {
+            val initial = findApp(repo) ?: return@withContext false
+            val lock = lockFor(initial.repo)
+            if (!lock.tryLock()) return@withContext false
+            try {
+                val app = refreshOne(initial.repo) ?: return@withContext false
+                if (_progress.value[app.repo]?.stage == UpdateStage.AWAITING_CONFIRMATION) {
+                    return@withContext app.updateAvailable
+                }
+                setProgress(app.repo, UpdateProgress(UpdateStage.CHECKING))
+                when (val result = safePick(app)) {
+                    is PickResult.Failed -> {
+                        setProgress(app.repo, UpdateProgress(null, result.message))
+                        false
+                    }
+
+                    is PickResult.Ok -> {
+                        val picked = result.picked
+                        val current = findApp(app.repo) ?: run {
+                            clearProgress(app.repo)
+                            return@withContext false
+                        }
+                        val available = current.installedKey == null || current.installedKey != picked.assetKey
+                        val marked = current.copy(
+                            latestKey = picked.assetKey,
+                            latestTag = picked.release.tagName,
+                            updateAvailable = available,
+                        )
+                        commitApp(marked)
+                        if (available && allowSilentInstall && updater.canInstallSilently()) {
+                            performUpdate(marked, picked, allowPermissionRequest = false)
+                        } else {
+                            clearProgress(app.repo)
+                        }
+                        available
+                    }
+                }
+            } finally {
+                lock.unlock()
+            }
+        }
+
+    // ---- User actions ----
+
+    /**
+     * Checks the latest release and, when it differs from the installed one, downloads and installs it.
+     * With Shizuku (permission requested when [allowPermissionRequest] is true) the install is silent;
+     * otherwise the system installer asks the user to confirm.
+     */
+    suspend fun updateApp(repo: String, allowPermissionRequest: Boolean = true): Boolean =
+        withContext(ioDispatcher) {
+            val initial = findApp(repo) ?: return@withContext false
+            val lock = lockFor(initial.repo)
+            if (!lock.tryLock()) return@withContext false
+            try {
+                val app = refreshOne(initial.repo) ?: return@withContext false
+                if (_progress.value[app.repo]?.stage == UpdateStage.AWAITING_CONFIRMATION) {
+                    return@withContext false
+                }
+                setProgress(app.repo, UpdateProgress(UpdateStage.CHECKING))
+                when (val result = safePick(app)) {
+                    is PickResult.Failed -> {
+                        setProgress(app.repo, UpdateProgress(null, result.message))
+                        _events.tryEmit("${app.name}: ${result.message}")
+                        false
+                    }
+
+                    is PickResult.Ok -> {
+                        val picked = result.picked
+                        val current = findApp(app.repo) ?: run {
+                            clearProgress(app.repo)
+                            return@withContext false
+                        }
+                        val available = current.installedKey == null || current.installedKey != picked.assetKey
+                        val marked = current.copy(
+                            latestKey = picked.assetKey,
+                            latestTag = picked.release.tagName,
+                            updateAvailable = available,
+                        )
+                        commitApp(marked)
+                        if (!available) {
+                            clearProgress(marked.repo)
+                            _events.tryEmit("${marked.name} is up to date")
+                            return@withContext false
+                        }
+                        val outcome = performUpdate(marked, picked, allowPermissionRequest)
+                        outcome !is UpdateOutcome.Failed
+                    }
+                }
+            } finally {
+                lock.unlock()
+            }
+        }
+
+    /** Adds a repo by "owner/name" or GitHub URL, checks it, and installs the latest APK. */
+    suspend fun addApp(input: String): Boolean = withContext(ioDispatcher) {
+        val parsed = RepoInput.parse(input)
+        if (parsed == null) {
+            _events.tryEmit("Enter a GitHub repo as owner/name")
+            return@withContext false
+        }
+        if (findApp(parsed) != null) {
+            _events.tryEmit("$parsed is already added")
+            return@withContext false
+        }
+        val info = try {
+            github.repo(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _events.tryEmit(e.message?.takeIf { it.isNotBlank() } ?: "Could not reach GitHub")
+            return@withContext false
+        }
+        if (info == null) {
+            _events.tryEmit("Repository $parsed was not found on GitHub")
+            return@withContext false
+        }
+        val canonical = info.fullName
+        if (findApp(canonical) != null) {
+            _events.tryEmit("$canonical is already added")
+            return@withContext false
+        }
+        val added = TrackedApp(repo = canonical, name = info.name.ifBlank { canonical.substringAfter('/') })
+        commitApps { it + added }
+        _events.tryEmit("Added $canonical")
+        updateApp(canonical, allowPermissionRequest = true)
+        true
+    }
+
+    suspend fun removeApp(repo: String) = withContext(ioDispatcher) {
+        val app = findApp(repo) ?: return@withContext
+        commitApps { list -> list.filterNot { it.repo == app.repo } }
+        clearProgress(app.repo)
+        _events.tryEmit("Removed ${app.name}")
+    }
+
+    suspend fun search(query: String): Result<List<RepoSearchResult>> = withContext(ioDispatcher) {
+        try {
+            Result.success(github.search(query))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ---- Install result from the system installer ----
+
+    suspend fun onInstallResult(repo: String?, status: Int, statusMessage: String?, meta: InstallMeta?) =
+        withContext(ioDispatcher) {
+            if (repo == null) return@withContext
+            val app = findApp(repo) ?: return@withContext
+            when (status) {
+                PackageInstaller.STATUS_SUCCESS -> {
+                    val current = refreshOne(app.repo) ?: return@withContext
+                    val applied = if (meta != null) {
+                        applyInstalled(current, meta, current.latestKey)
+                    } else {
+                        clearPending(current)
+                    }
+                    commitApp(applied)
+                    clearProgress(applied.repo)
+                    _events.tryEmit("${applied.name} updated")
+                }
+
+                PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                    commitApp(clearPending(app))
+                    clearProgress(app.repo)
+                    _events.tryEmit("${app.name}: install cancelled")
+                }
+
+                else -> {
+                    val message = statusMessage?.takeIf { it.isNotBlank() } ?: "Install failed (status $status)"
+                    commitApp(clearPending(app))
+                    setProgress(app.repo, UpdateProgress(null, message))
+                    _events.tryEmit("${app.name}: $message")
+                }
+            }
+        }
+
+    // ---- Internals ----
+
+    private suspend fun performUpdate(
+        app: TrackedApp,
+        picked: PickedRelease,
+        allowPermissionRequest: Boolean,
+    ): UpdateOutcome {
+        val outcome = updater.update(
+            app = app,
+            assetKey = picked.assetKey,
+            asset = picked.asset,
+            onStage = { stage -> setProgress(app.repo, UpdateProgress(stage)) },
+            allowPermissionRequest = allowPermissionRequest,
+        )
+        val current = findApp(app.repo) ?: run {
+            clearProgress(app.repo)
+            return outcome
+        }
+        when (outcome) {
+            is UpdateOutcome.Installed -> {
+                val applied = applyInstalled(current, outcome.meta, current.latestKey)
+                commitApp(applied)
+                clearProgress(app.repo)
+                _events.tryEmit("${applied.name} updated")
+            }
+
+            is UpdateOutcome.AlreadyCurrent -> {
+                commitApp(applyInstalled(current, outcome.meta, current.latestKey ?: picked.assetKey))
+                clearProgress(app.repo)
+            }
+
+            is UpdateOutcome.AwaitingUser -> {
+                val meta = outcome.meta
+                commitApp(
+                    current.copy(
+                        packageName = meta.packageName ?: current.packageName,
+                        pendingKey = picked.assetKey,
+                        pendingVersionCode = meta.versionCode,
+                        pendingVersionName = meta.versionName,
+                        pendingPackageName = meta.packageName,
+                        pendingIconFile = meta.iconFile,
+                        pendingName = meta.label,
+                    ),
+                )
+                setProgress(app.repo, UpdateProgress(UpdateStage.AWAITING_CONFIRMATION))
+            }
+
+            is UpdateOutcome.Failed -> {
+                setProgress(app.repo, UpdateProgress(null, outcome.message))
+                _events.tryEmit("${current.name}: ${outcome.message}")
+            }
+        }
+        return outcome
+    }
+
+    private suspend fun safePick(app: TrackedApp): PickResult = try {
+        pickLatest(app)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        PickResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Check failed")
+    }
+
+    private suspend fun pickLatest(app: TrackedApp): PickResult {
+        val releases = github.releases(app.repo)
+        val release = AbiSelector.pickRelease(releases)
+            ?: return PickResult.Failed("No release with an APK was found")
+        val installedAbi = (app.pendingPackageName ?: app.packageName)
+            ?.let { packages.installedInfo(it)?.primaryAbi }
+        return when (val choice = AbiSelector.selectAsset(release.assets, packages.deviceAbis(), installedAbi)) {
+            is AssetChoice.Selected -> PickResult.Ok(
+                PickedRelease(release, choice.asset, "${release.id}:${choice.asset.id}"),
+            )
+
+            AssetChoice.NoApkAssets -> PickResult.Failed("No APK asset in the latest release")
+
+            is AssetChoice.Incompatible -> PickResult.Failed("No APK for this device architecture")
+        }
+    }
+
+    private fun applyInstalled(app: TrackedApp, meta: InstallMeta, latestKey: String?): TrackedApp {
+        val actual = meta.packageName?.let { packages.installedInfo(it) }
+        val nextLatestKey = latestKey ?: meta.assetKey
+        return clearPending(app).copy(
+            name = meta.label?.takeIf { it.isNotBlank() } ?: app.name,
+            packageName = actual?.packageName ?: meta.packageName ?: app.packageName,
+            versionName = actual?.versionName ?: meta.versionName ?: app.versionName,
+            versionCode = actual?.versionCode ?: meta.versionCode ?: app.versionCode,
+            iconFile = meta.iconFile ?: app.iconFile,
+            installedKey = meta.assetKey,
+            updateAvailable = nextLatestKey != meta.assetKey,
+        )
+    }
+
+    /** Syncs one app with the package manager, then returns its latest stored copy. */
+    private fun refreshOne(repo: String): TrackedApp? {
+        val app = findApp(repo) ?: return null
+        val next = reconcile(app)
+        if (next != app) commitApp(next)
+        return next
+    }
+
+    private fun reconcile(app: TrackedApp): TrackedApp {
+        val pkg = app.pendingPackageName ?: app.packageName ?: return app
+        val info = packages.installedInfo(pkg)
+        if (info == null) {
+            // Not installed (anymore): offer the latest release as a fresh install.
+            return clearPending(app).copy(
+                packageName = pkg,
+                versionName = null,
+                versionCode = null,
+                installedKey = null,
+                updateAvailable = app.latestKey != null,
+            )
+        }
+        var next = app.copy(
+            packageName = pkg,
+            versionName = info.versionName ?: app.versionName,
+            versionCode = info.versionCode,
+        )
+        val pendingKey = next.pendingKey
+        if (pendingKey != null) {
+            val pendingCode = next.pendingVersionCode ?: 0L
+            next = if (info.versionCode >= pendingCode) {
+                clearPending(next).copy(
+                    installedKey = pendingKey,
+                    iconFile = next.pendingIconFile ?: next.iconFile,
+                    name = next.pendingName?.takeIf { it.isNotBlank() } ?: next.name,
+                )
+            } else {
+                // The pending install did not happen (cancelled or failed).
+                clearPending(next)
+            }
+        }
+        return next.copy(updateAvailable = next.latestKey != null && next.latestKey != next.installedKey)
+    }
+
+    private fun clearPending(app: TrackedApp): TrackedApp = app.copy(
+        pendingKey = null,
+        pendingVersionCode = null,
+        pendingVersionName = null,
+        pendingPackageName = null,
+        pendingIconFile = null,
+        pendingName = null,
+    )
+
+    private fun findApp(repo: String): TrackedApp? =
+        _apps.value.firstOrNull { it.repo.equals(repo, ignoreCase = true) }
+
+    private fun commitApps(transform: (List<TrackedApp>) -> List<TrackedApp>) {
+        synchronized(saveLock) {
+            val next = transform(_apps.value)
+            _apps.value = next
+            runCatching { store.save(next) }
+        }
+    }
+
+    private fun commitApp(app: TrackedApp) {
+        commitApps { current -> current.map { if (it.repo.equals(app.repo, ignoreCase = true)) app else it } }
+    }
+
+    private fun setProgress(repo: String, progress: UpdateProgress) {
+        _progress.update { it + (repo to progress) }
+    }
+
+    private fun clearProgress(repo: String) {
+        _progress.update { it - repo }
+    }
+
+    private fun lockFor(repo: String): Mutex = locks.getOrPut(repo.lowercase()) { Mutex() }
+}
