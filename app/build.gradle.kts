@@ -9,8 +9,10 @@ plugins {
 val versionProps = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
 }
-val appVersionName = versionProps.getProperty("VERSION_NAME", "1.0.0")
-val appVersionCode = versionProps.getProperty("VERSION_CODE", "1").toInt()
+val appVersionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+    ?: versionProps.getProperty("VERSION_NAME", "1.0.0")
+val appVersionCode = System.getenv("VERSION_CODE")?.takeIf { it.isNotBlank() }?.toIntOrNull()
+    ?: versionProps.getProperty("VERSION_CODE", "1").toInt()
 
 android {
     namespace = "com.jameslovallo.updates"

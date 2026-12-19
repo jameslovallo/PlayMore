@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -60,18 +62,56 @@ jobs:
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
 
+      - name: Compute version
+        id: version
+        run: |
+          BASE_NAME=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2)
+          LATEST_TAG=$(git tag -l "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname | head -n 1 || true)
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_VERSION="$BASE_NAME"
+          else
+            CLEAN_VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN_VER"
+            NEXT_PATCH=$((PATCH + 1))
+            NEXT_VERSION="${MAJOR}.${MINOR}.${NEXT_PATCH}"
+          fi
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$NEXT_VERSION"
+          VERSION_CODE=$((V_MAJ * 10000 + V_MIN * 100 + V_PAT + 1))
+          echo "name=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Computed version: ${NEXT_VERSION} (versionCode=${VERSION_CODE})"
+
+      - name: Sync version.properties with the release tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          NEXT_VERSION: ${{ steps.version.outputs.name }}
+          NEXT_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "$NEXT_VERSION" "$NEXT_CODE" > version.properties
+          if ! git diff --quiet -- version.properties; then
+            git add version.properties
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Bump version to ${NEXT_VERSION} [skip ci]"
+            git push || echo "Could not push version.properties; continuing."
+          fi
+
       - name: Build debug and release APKs
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
         run: ./gradlew :app:assembleDebug :app:assembleRelease
 
       - name: Verify APKs
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.name }}
         run: |
           BT="$ANDROID_HOME/build-tools/37.0.0"
           DEBUG_APK=app/build/outputs/apk/debug/app-debug.apk
           RELEASE_APK=app/build/outputs/apk/release/app-release.apk
           "$BT/aapt2" dump badging "$DEBUG_APK" | grep -q "application-debuggable"
+          "$BT/aapt2" dump badging "$DEBUG_APK" | grep -q "versionName='${EXPECTED_VERSION}'"
           if [ -f "$RELEASE_APK" ]; then
             if "$BT/aapt2" dump badging "$RELEASE_APK" | grep -q "application-debuggable"; then
               echo "Release APK must not be debuggable"
@@ -83,32 +123,28 @@ jobs:
           fi
 
       - name: Collect release files
-        id: files
         run: |
+          VERSION="${{ steps.version.outputs.name }}"
           mkdir -p release-files
-          cp app/build/outputs/apk/debug/app-debug.apk release-files/PlayMore-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "release-files/PlayMore-${VERSION}-debug.apk"
           if [ -n "$KEYSTORE_PATH" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk release-files/PlayMore-release.apk
+            cp app/build/outputs/apk/release/app-release.apk "release-files/PlayMore-${VERSION}-release.apk"
           fi
           ls -l release-files
-          {
-            echo "version=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2)"
-            echo "code=$(grep '^VERSION_CODE=' version.properties | cut -d= -f2)"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Create release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
+          tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Play More ${{ steps.files.outputs.version }} (build ${{ github.run_number }})
+          name: Play More ${{ steps.version.outputs.name }} (build ${{ github.run_number }})
           body: |
             Automatic build from `main` at commit ${{ github.sha }}.
 
-            - Version: ${{ steps.files.outputs.version }} (${{ steps.files.outputs.code }})
-            - `PlayMore-debug.apk`: debug-signed build for testing.
-            - `PlayMore-release.apk`: included when the release signing secrets are set.
+            - Version: ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})
+            - `PlayMore-${{ steps.version.outputs.name }}-debug.apk`: debug-signed build for testing.
+            - `PlayMore-${{ steps.version.outputs.name }}-release.apk`: included when the release signing secrets are set.
           files: release-files/*.apk
           fail_on_unmatched_files: true
           draft: false
