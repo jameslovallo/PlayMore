@@ -27,8 +27,8 @@ interface AppUpdater {
     fun canInstallSilently(): Boolean
 
     /**
-     * Downloads [asset], picks the device ABI, strips unused native architectures when the signature policy
-     * allows it, and installs the result. Temporary installer files are deleted before this returns.
+     * Downloads [asset] and installs it unchanged. Unused native libraries are not removed and the APK is not
+     * re-signed. Temporary installer files are deleted before this returns.
      */
     suspend fun update(
         app: TrackedApp,
@@ -56,7 +56,6 @@ class UpdateEngine(
     private val workDir: File,
     private val packages: PackageInspector,
     private val installer: ApkInstaller,
-    private val signingKey: ApkSigningKey,
     private val iconStore: IconStore,
 ) : AppUpdater {
 
@@ -106,9 +105,8 @@ class UpdateEngine(
                 )
             }
 
-            val apkToInstall = prepareApk(downloaded, installed)
             onStage(UpdateStage.INSTALLING)
-            when (val result = installer.install(apkToInstall, app, meta, allowPermissionRequest)) {
+            when (val result = installer.install(downloaded, app, meta, allowPermissionRequest)) {
                 is InstallResult.Success -> UpdateOutcome.Installed(meta)
                 is InstallResult.PendingUser -> UpdateOutcome.AwaitingUser(meta)
                 is InstallResult.Failed -> UpdateOutcome.Failed(result.message)
@@ -118,43 +116,8 @@ class UpdateEngine(
         } catch (e: Exception) {
             UpdateOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Update failed")
         } finally {
-            // Installer files are never kept: the download, the unsigned zip and the signed APK all go away here.
+            // Installer files are never kept: the download and any staged copies go away here.
             TempFiles.wipe(workDir)
-        }
-    }
-
-    /**
-     * Decides whether the APK can be stripped and re-signed, and returns the file to install.
-     * A combination APK gets stripped only when the installed app uses our signing key (or nothing is installed
-     * yet). Once an app is installed with our key, every later update is re-signed with the same key so the
-     * signature stays valid. Apps installed with another signature are never modified.
-     */
-    internal fun prepareApk(downloaded: File, installed: InstalledInfo?): File {
-        val installedSignedByUs = installed != null && packages.isSignedByUpdateKey(installed.packageName)
-        val libAbis = ApkStripper.nativeAbis(downloaded)
-        val keepAbi = AbiSelector.chooseAbi(libAbis, packages.deviceAbis(), installed?.primaryAbi)
-        val canStrip = libAbis.size > 1 && keepAbi != null
-        val reSign = installedSignedByUs || (installed == null && canStrip)
-        if (!reSign) return downloaded
-
-        val apkForSigning = if (canStrip) {
-            val unsigned = File(workDir, "unsigned.apk")
-            try {
-                ApkStripper.strip(downloaded, unsigned, keepAbi!!)
-            } catch (e: Exception) {
-                unsigned.delete()
-                throw IllegalStateException("Could not strip unused architectures: ${e.message}", e)
-            }
-            unsigned
-        } else {
-            downloaded
-        }
-        val signed = File(workDir, "signed.apk")
-        return try {
-            signingKey.sign(apkForSigning, signed)
-            signed
-        } finally {
-            if (apkForSigning != downloaded) apkForSigning.delete()
         }
     }
 }

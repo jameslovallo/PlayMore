@@ -108,17 +108,4 @@ class AbiSelectorTest {
 
         assertTrue(AbiSelector.selectAsset(listOf(asset("app.aab", 1)), listOf("arm64-v8a"), null) is AssetChoice.NoApkAssets)
     }
-
-    @Test
-    fun choosesWhichAbiToKeepWhenStripping() {
-        val libs = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        val device = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        assertEquals("arm64-v8a", AbiSelector.chooseAbi(libs, device, null))
-        assertEquals("armeabi-v7a", AbiSelector.chooseAbi(libs, device, "armeabi-v7a"))
-        assertEquals("x86_64", AbiSelector.chooseAbi(libs, listOf("x86_64", "x86"), null))
-        assertEquals("arm64-v8a", AbiSelector.chooseAbi(setOf("arm64-v8a"), device, null))
-        assertNull(AbiSelector.chooseAbi(emptySet(), device, null))
-        assertNull(AbiSelector.chooseAbi(setOf("mips"), device, null))
-        assertEquals("mips", AbiSelector.chooseAbi(setOf("mips"), device, "mips"))
-    }
 }

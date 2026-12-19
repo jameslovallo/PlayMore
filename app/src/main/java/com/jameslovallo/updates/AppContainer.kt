@@ -9,7 +9,6 @@ import com.jameslovallo.updates.data.UrlConnectionHttpEngine
 import com.jameslovallo.updates.update.AndroidApkInstaller
 import com.jameslovallo.updates.update.AndroidIconStore
 import com.jameslovallo.updates.update.AndroidPackageInspector
-import com.jameslovallo.updates.update.ApkSigningKey
 import com.jameslovallo.updates.update.SessionInstaller
 import com.jameslovallo.updates.update.ShizukuShell
 import com.jameslovallo.updates.update.UpdateEngine
@@ -20,20 +19,15 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val workDir = File(appContext.cacheDir, "updates-tmp")
 
-    private val signingKey = ApkSigningKey.load(
-        appContext.resources.openRawResource(R.raw.update_signing_key),
-        appContext.resources.openRawResource(R.raw.update_signing_cert),
-    )
     private val http = UrlConnectionHttpEngine()
     val github: GitHubApi = GitHubClient(http)
-    private val packages = AndroidPackageInspector(appContext, signingKey)
+    private val packages = AndroidPackageInspector(appContext)
     private val installer = AndroidApkInstaller(appContext, ShizukuShell(), SessionInstaller(appContext))
     private val updater = UpdateEngine(
         http = http,
         workDir = workDir,
         packages = packages,
         installer = installer,
-        signingKey = signingKey,
         iconStore = AndroidIconStore(appContext),
     )
     val repository = UpdatesRepository(

@@ -40,14 +40,11 @@ class FakeGitHub : GitHubApi {
 
 class FakePackages : PackageInspector {
     val installed = mutableMapOf<String, InstalledInfo>()
-    val signedByUpdateKey = mutableSetOf<String>()
     var abis: List<String> = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
     override fun installedInfo(packageName: String): InstalledInfo? = installed[packageName]
 
     override fun archiveInfo(apkFile: File): ApkArchiveInfo? = null
-
-    override fun isSignedByUpdateKey(packageName: String): Boolean = packageName in signedByUpdateKey
 
     override fun deviceAbis(): List<String> = abis
 }

@@ -90,7 +90,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.apksig)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 

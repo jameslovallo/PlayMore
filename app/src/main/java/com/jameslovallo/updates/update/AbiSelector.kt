@@ -9,7 +9,7 @@ sealed interface AssetChoice {
     data class Incompatible(val apkNames: List<String>, val deviceAbis: List<String>) : AssetChoice
 }
 
-/** Pure logic for picking a release/APK for the device and for deciding which native library ABI to keep. */
+/** Pure logic for picking a release/APK for the device. */
 object AbiSelector {
 
     /** Returns the Android ABI named in an asset file name, or null if the name has no ABI hint. */
@@ -71,19 +71,5 @@ object AbiSelector {
         if (untagged.isNotEmpty()) return AssetChoice.Selected(untagged.first())
 
         return AssetChoice.Incompatible(apks.map { it.name }, preferredOrder)
-    }
-
-    /**
-     * Chooses the one ABI to keep from an APK's native libraries. The installed app's ABI comes first so an
-     * update keeps the same bitness as the installed app, then the device's supported ABIs.
-     * Returns null when no native library matches this device (nothing should be removed then).
-     */
-    fun chooseAbi(libAbis: Collection<String>, deviceAbis: List<String>, installedAbi: String?): String? {
-        if (libAbis.isEmpty()) return null
-        if (!installedAbi.isNullOrBlank() && installedAbi in libAbis) return installedAbi
-        for (abi in deviceAbis) {
-            if (abi in libAbis) return abi
-        }
-        return null
     }
 }

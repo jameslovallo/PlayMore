@@ -3,14 +3,12 @@ package com.jameslovallo.updates.update
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.pm.Signature
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import androidx.core.graphics.createBitmap
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 
 data class InstalledInfo(
     val packageName: String,
@@ -30,7 +28,6 @@ data class ApkArchiveInfo(
 interface PackageInspector {
     fun installedInfo(packageName: String): InstalledInfo?
     fun archiveInfo(apkFile: File): ApkArchiveInfo?
-    fun isSignedByUpdateKey(packageName: String): Boolean
     fun deviceAbis(): List<String>
 }
 
@@ -39,10 +36,7 @@ interface IconStore {
     fun saveIcon(repo: String, apkFile: File): String?
 }
 
-class AndroidPackageInspector(
-    context: Context,
-    private val signingKey: ApkSigningKey,
-) : PackageInspector {
+class AndroidPackageInspector(context: Context) : PackageInspector {
     private val pm = context.applicationContext.packageManager
 
     override fun deviceAbis(): List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty()
@@ -83,15 +77,6 @@ class AndroidPackageInspector(
         return ApkArchiveInfo(info.packageName, info.versionName, versionCodeOf(info), label)
     }
 
-    override fun isSignedByUpdateKey(packageName: String): Boolean {
-        val signatures = runCatching { installedSignatures(packageName) }.getOrNull() ?: return false
-        val expected = signingKey.certificateSha256
-        return signatures.any { signature ->
-            val digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
-            MessageDigest.isEqual(expected, digest)
-        }
-    }
-
     private fun packageInfo(packageName: String): PackageInfo =
         if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
@@ -106,16 +91,6 @@ class AndroidPackageInspector(
         } else {
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(path, 0)
-        }
-
-    @Suppress("DEPRECATION")
-    private fun installedSignatures(packageName: String): Array<Signature>? =
-        if (Build.VERSION.SDK_INT >= 28) {
-            val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val signing = info.signingInfo ?: return null
-            if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
-        } else {
-            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
         }
 }
 
