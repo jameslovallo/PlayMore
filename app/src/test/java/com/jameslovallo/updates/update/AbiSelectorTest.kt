@@ -89,6 +89,38 @@ class AbiSelectorTest {
     }
 
     @Test
+    fun picksReleaseApkOverDebugApkForInstalledReleaseOrFreshInstall() {
+        val assets = listOf(asset("app-debug.apk", 1), asset("app-release.apk", 2))
+        assertEquals(
+            "app-release.apk",
+            (AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null) as AssetChoice.Selected).asset.name,
+        )
+        assertEquals(
+            "app-release.apk",
+            (AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null, installedDebuggable = false) as AssetChoice.Selected).asset.name,
+        )
+    }
+
+    @Test
+    fun picksDebugApkWhenTheInstalledAppIsDebuggable() {
+        val assets = listOf(asset("app-release.apk", 1), asset("app-debug.apk", 2))
+        val choice = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null, installedDebuggable = true)
+        assertEquals("app-debug.apk", (choice as AssetChoice.Selected).asset.name)
+    }
+
+    @Test
+    fun prefersMatchingVariantAmongAbiSpecificApks() {
+        val assets = listOf(
+            asset("app-arm64-v8a-debug.apk", 1),
+            asset("app-arm64-v8a-release.apk", 2),
+        )
+        val release = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), "arm64-v8a", installedDebuggable = false)
+        assertEquals("app-arm64-v8a-release.apk", (release as AssetChoice.Selected).asset.name)
+        val debug = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), "arm64-v8a", installedDebuggable = true)
+        assertEquals("app-arm64-v8a-debug.apk", (debug as AssetChoice.Selected).asset.name)
+    }
+
+    @Test
     fun reportsIncompatibleDeviceAndMissingApks() {
         // A universal APK is the fallback when no asset names a usable ABI.
         val universal = AbiSelector.selectAsset(

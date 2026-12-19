@@ -50,8 +50,15 @@ object AbiSelector {
     /**
      * Picks the APK asset for this device. An asset whose name names an ABI that the device or the installed
      * app uses wins. If no asset names a usable ABI, a single untagged (universal) APK is used.
+     * A rebuild can contain both a debug and a release APK for the same ABI, so the variant that matches
+     * the installed app is chosen. For a fresh install, the release (non-debug) APK wins.
      */
-    fun selectAsset(assets: List<ReleaseAsset>, deviceAbis: List<String>, installedAbi: String?): AssetChoice {
+    fun selectAsset(
+        assets: List<ReleaseAsset>,
+        deviceAbis: List<String>,
+        installedAbi: String?,
+        installedDebuggable: Boolean? = null,
+    ): AssetChoice {
         val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.isNotBlank() }
         if (apks.isEmpty()) return AssetChoice.NoApkAssets
 
@@ -61,10 +68,13 @@ object AbiSelector {
         }.distinct()
 
         for (abi in preferredOrder) {
-            apks.firstOrNull { detectAbi(it.name) == abi }?.let { return AssetChoice.Selected(it) }
+            val matchingAbi = apks.filter { detectAbi(it.name) == abi }
+            if (matchingAbi.isNotEmpty()) {
+                return AssetChoice.Selected(preferVariant(matchingAbi, installedDebuggable).first())
+            }
         }
 
-        val untagged = apks.filter { detectAbi(it.name) == null }
+        val untagged = preferVariant(apks.filter { detectAbi(it.name) == null }, installedDebuggable)
         untagged.firstOrNull {
             it.name.contains("universal", ignoreCase = true) || it.name.contains("noarch", ignoreCase = true)
         }?.let { return AssetChoice.Selected(it) }
@@ -72,4 +82,17 @@ object AbiSelector {
 
         return AssetChoice.Incompatible(apks.map { it.name }, preferredOrder)
     }
+
+    private fun preferVariant(apks: List<ReleaseAsset>, installedDebuggable: Boolean?): List<ReleaseAsset> {
+        val debug = apks.filter { hasToken(it.name, "debug") || hasToken(it.name, "debuggable") }
+        return if (installedDebuggable == true) {
+            debug.ifEmpty { apks }
+        } else {
+            apks.filterNot { hasToken(it.name, "debug") || hasToken(it.name, "debuggable") }
+                .ifEmpty { apks }
+        }
+    }
+
+    private fun hasToken(fileName: String, token: String): Boolean =
+        fileName.lowercase().split(Regex("[^a-z0-9]+")).any { it == token }
 }

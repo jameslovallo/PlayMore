@@ -1,6 +1,7 @@
 package com.jameslovallo.updates.update
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -15,6 +16,7 @@ data class InstalledInfo(
     val versionName: String?,
     val versionCode: Long,
     val primaryAbi: String?,
+    val debuggable: Boolean = false,
 )
 
 data class ApkArchiveInfo(
@@ -52,11 +54,15 @@ class AndroidPackageInspector(context: Context) : PackageInspector {
             versionName = info.versionName,
             versionCode = versionCodeOf(info),
             primaryAbi = abiFromNativeLibraryDir(info.applicationInfo?.nativeLibraryDir),
+            debuggable = isDebuggable(info),
         )
     }
 
     private fun versionCodeOf(info: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+
+    private fun isDebuggable(info: PackageInfo): Boolean =
+        (info.applicationInfo?.flags?.and(ApplicationInfo.FLAG_DEBUGGABLE) ?: 0) != 0
 
     private fun abiFromNativeLibraryDir(dir: String?): String? = when (dir?.substringAfterLast('/')?.lowercase()) {
         "arm64" -> "arm64-v8a"

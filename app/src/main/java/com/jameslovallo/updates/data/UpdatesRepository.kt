@@ -440,9 +440,15 @@ class UpdatesRepository(
         val releases = github.releases(app.repo)
         val release = AbiSelector.pickRelease(releases)
             ?: return PickResult.Failed("No release with an APK was found")
-        val installedAbi = (app.pendingPackageName ?: app.packageName)
-            ?.let { packages.installedInfo(it)?.primaryAbi }
-        return when (val choice = AbiSelector.selectAsset(release.assets, packages.deviceAbis(), installedAbi)) {
+        val installed = (app.pendingPackageName ?: app.packageName)?.let { packages.installedInfo(it) }
+        return when (
+            val choice = AbiSelector.selectAsset(
+                assets = release.assets,
+                deviceAbis = packages.deviceAbis(),
+                installedAbi = installed?.primaryAbi,
+                installedDebuggable = installed?.debuggable,
+            )
+        ) {
             is AssetChoice.Selected -> PickResult.Ok(
                 PickedRelease(release, choice.asset, "${release.id}:${choice.asset.id}"),
             )
