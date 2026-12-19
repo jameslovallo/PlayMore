@@ -137,36 +137,48 @@ private fun AppIcon(tile: AppTileUi) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TileStatus(tile: AppTileUi) {
-    when {
-        tile.error != null -> Icon(
-            imageVector = Icons.Rounded.Warning,
-            contentDescription = "Error: ${tile.error}",
-            tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(20.dp),
-        )
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        when {
+            tile.error != null -> Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = "Error: ${tile.error}",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp),
+            )
 
-        tile.stage == UpdateStage.CHECKING || tile.stage == UpdateStage.DOWNLOADING ||
-            tile.stage == UpdateStage.INSTALLING -> Box(
-            modifier = Modifier.size(20.dp).semantics { contentDescription = "Working" },
-            contentAlignment = Alignment.Center,
-        ) {
-            LoadingIndicator(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.primary,
+            tile.stage == UpdateStage.CHECKING || tile.stage == UpdateStage.DOWNLOADING ||
+                tile.stage == UpdateStage.INSTALLING -> Box(
+                modifier = Modifier.size(20.dp).semantics { contentDescription = "Working" },
+                contentAlignment = Alignment.Center,
+            ) {
+                LoadingIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            tile.stage == UpdateStage.AWAITING_CONFIRMATION -> StatusPill(
+                text = "Confirm",
+                container = MaterialTheme.colorScheme.secondaryContainer,
+                content = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+
+            tile.updateAvailable -> StatusPill(
+                text = "Update",
+                container = MaterialTheme.colorScheme.primary,
+                content = MaterialTheme.colorScheme.onPrimary,
             )
         }
-
-        tile.stage == UpdateStage.AWAITING_CONFIRMATION -> StatusPill(
-            text = "Confirm",
-            container = MaterialTheme.colorScheme.secondaryContainer,
-            content = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-
-        tile.updateAvailable -> StatusPill(
-            text = "Update",
-            container = MaterialTheme.colorScheme.primary,
-            content = MaterialTheme.colorScheme.onPrimary,
-        )
+        if (tile.buildInProgress) {
+            StatusPill(
+                text = "Building",
+                container = MaterialTheme.colorScheme.tertiaryContainer,
+                content = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
     }
 }
 

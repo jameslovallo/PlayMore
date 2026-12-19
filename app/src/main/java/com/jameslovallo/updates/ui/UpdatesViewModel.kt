@@ -53,6 +53,7 @@ data class AppTileUi(
     val updateAvailable: Boolean = false,
     val stage: UpdateStage? = null,
     val error: String? = null,
+    val buildInProgress: Boolean = false,
 )
 
 data class UpdatesUiState(
@@ -93,8 +94,12 @@ class UpdatesViewModel(
     private val confirmRemove = MutableStateFlow<String?>(null)
     private var nextMessageId = 0L
 
+    private val trackedApps = combine(repository.apps, repository.runningBuilds) { apps, running ->
+        apps.map { app -> app to (app.repo.lowercase() in running) }
+    }
+
     private val coreState = combine(
-        repository.apps,
+        trackedApps,
         repository.progress,
         icons,
         searching,
@@ -102,7 +107,9 @@ class UpdatesViewModel(
     ) { apps, progress, icons, isSearching, search ->
         val searchQuery = if (isSearching) search.query else ""
         UpdatesUiState(
-            apps = apps.map { app -> app.toTile(progress[app.repo], icons[app.repo]?.bitmap) },
+            apps = apps.map { (app, building) ->
+                app.toTile(progress[app.repo], icons[app.repo]?.bitmap, building)
+            },
             isSearching = isSearching,
             query = searchQuery,
             directRepo = if (isSearching) RepoInput.parse(searchQuery) else null,
@@ -198,9 +205,12 @@ class UpdatesViewModel(
         message.value = UiMessage(nextMessageId, text)
     }
 
-    /** Called when the app comes back to the foreground, to pick up installs or uninstalls done elsewhere. */
+    /** Called when the app comes back to the foreground, to pick up installs and start a fresh build check. */
     fun onResume() {
-        viewModelScope.launch { repository.refreshInstalled() }
+        viewModelScope.launch {
+            repository.refreshInstalled()
+            repository.refreshBuildStatus()
+        }
     }
 
     private suspend fun runSearch(raw: String) {
@@ -242,7 +252,11 @@ class UpdatesViewModel(
         }
     }
 
-    private fun TrackedApp.toTile(progress: UpdateProgress?, icon: ImageBitmap?): AppTileUi = AppTileUi(
+    private fun TrackedApp.toTile(
+        progress: UpdateProgress?,
+        icon: ImageBitmap?,
+        buildInProgress: Boolean,
+    ): AppTileUi = AppTileUi(
         repo = repo,
         name = name,
         version = versionName ?: "Not installed",
@@ -250,6 +264,7 @@ class UpdatesViewModel(
         updateAvailable = updateAvailable,
         stage = progress?.stage,
         error = progress?.error,
+        buildInProgress = buildInProgress,
     )
 
     companion object {

@@ -85,7 +85,7 @@ fun SearchPanel(
             }
             if (!loading && error == null && results.isEmpty()) {
                 item(key = "empty") {
-                    HintText("No repositories found. Type owner/name to add one directly.")
+                    HintText("No repositories with an APK found. Type owner/name to add one directly.")
                 }
             }
         }
