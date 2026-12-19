@@ -89,34 +89,27 @@ class AbiSelectorTest {
     }
 
     @Test
-    fun picksReleaseApkOverDebugApkForInstalledReleaseOrFreshInstall() {
+    fun picksReleaseApkWhenBothDebugAndReleaseExist() {
         val assets = listOf(asset("app-debug.apk", 1), asset("app-release.apk", 2))
-        assertEquals(
-            "app-release.apk",
-            (AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null) as AssetChoice.Selected).asset.name,
-        )
-        assertEquals(
-            "app-release.apk",
-            (AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null, installedDebuggable = false) as AssetChoice.Selected).asset.name,
-        )
+        val choice = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null)
+        assertEquals("app-release.apk", (choice as AssetChoice.Selected).asset.name)
+
+        val reversed = listOf(asset("app-release.apk", 1), asset("app-debug.apk", 2))
+        val choice2 = AbiSelector.selectAsset(reversed, listOf("arm64-v8a"), null)
+        assertEquals("app-release.apk", (choice2 as AssetChoice.Selected).asset.name)
     }
 
     @Test
-    fun picksDebugApkWhenTheInstalledAppIsDebuggable() {
-        val assets = listOf(asset("app-release.apk", 1), asset("app-debug.apk", 2))
-        val choice = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), null, installedDebuggable = true)
-        assertEquals("app-debug.apk", (choice as AssetChoice.Selected).asset.name)
-    }
-
-    @Test
-    fun prefersMatchingVariantAmongAbiSpecificApks() {
+    fun prefersReleaseApkAmongAbiSpecificApksAndFallsBackToDebug() {
         val assets = listOf(
             asset("app-arm64-v8a-debug.apk", 1),
             asset("app-arm64-v8a-release.apk", 2),
         )
-        val release = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), "arm64-v8a", installedDebuggable = false)
+        val release = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), "arm64-v8a")
         assertEquals("app-arm64-v8a-release.apk", (release as AssetChoice.Selected).asset.name)
-        val debug = AbiSelector.selectAsset(assets, listOf("arm64-v8a"), "arm64-v8a", installedDebuggable = true)
+
+        val onlyDebug = listOf(asset("app-arm64-v8a-debug.apk", 1))
+        val debug = AbiSelector.selectAsset(onlyDebug, listOf("arm64-v8a"), "arm64-v8a")
         assertEquals("app-arm64-v8a-debug.apk", (debug as AssetChoice.Selected).asset.name)
     }
 

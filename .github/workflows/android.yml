@@ -123,22 +123,13 @@ jobs:
           fi
 
       - name: Collect release files
-        id: collect
         run: |
           VERSION="${{ steps.version.outputs.name }}"
           mkdir -p release-files
-          # Publish one APK asset so an already installed app picks the variant with the same signing key.
+          cp app/build/outputs/apk/debug/app-debug.apk "release-files/PlayMore-${VERSION}-debug.apk"
           if [ -n "$KEYSTORE_PATH" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            ASSET="PlayMore-${VERSION}-release.apk"
-            cp app/build/outputs/apk/release/app-release.apk "release-files/${ASSET}"
-            KIND="Release-signed"
-          else
-            ASSET="PlayMore-${VERSION}-debug.apk"
-            cp app/build/outputs/apk/debug/app-debug.apk "release-files/${ASSET}"
-            KIND="Debug-signed"
+            cp app/build/outputs/apk/release/app-release.apk "release-files/PlayMore-${VERSION}-release.apk"
           fi
-          echo "asset=${ASSET}" >> "$GITHUB_OUTPUT"
-          echo "kind=${KIND}" >> "$GITHUB_OUTPUT"
           ls -l release-files
 
       - name: Create release
@@ -152,7 +143,8 @@ jobs:
             Automatic build from `main` at commit ${{ github.sha }}.
 
             - Version: ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})
-            - `${{ steps.collect.outputs.asset }}`: ${{ steps.collect.outputs.kind }} build.
+            - `PlayMore-${{ steps.version.outputs.name }}-debug.apk`: debug-signed build for testing.
+            - `PlayMore-${{ steps.version.outputs.name }}-release.apk`: included when the release signing secrets are set.
           files: release-files/*.apk
           fail_on_unmatched_files: true
           draft: false
