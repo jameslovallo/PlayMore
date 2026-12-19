@@ -40,7 +40,7 @@ import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.ui.AppTileUi
 import com.jameslovallo.updates.ui.theme.UpdatesTheme
 
-/** One grid cell: icon, name, current version, plus an update badge or work indicator. Long press removes it. */
+/** One list row: icon, name, current version, plus an update badge or work indicator. Long press removes it. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppTile(
@@ -52,7 +52,7 @@ fun AppTile(
     val shape = MaterialTheme.shapes.largeIncreased
     Surface(
         modifier = modifier
-            .height(116.dp)
+            .fillMaxWidth()
             .clip(shape)
             .combinedClickable(
                 onClick = onClick,
@@ -64,29 +64,18 @@ fun AppTile(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                AppIcon(tile)
-                TileStatus(tile)
-            }
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.Start,
-            ) {
+            AppIcon(tile)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = tile.name,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -95,10 +84,10 @@ fun AppTile(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+            Spacer(Modifier.width(12.dp))
+            TileStatus(tile)
         }
     }
 }
@@ -222,7 +211,7 @@ internal fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-@Preview(showBackground = true, widthDp = 180, heightDp = 180)
+@Preview(showBackground = true, widthDp = 360, heightDp = 100)
 @Composable
 private fun AppTilePreview() {
     UpdatesTheme {
@@ -235,7 +224,7 @@ private fun AppTilePreview() {
             ),
             onClick = {},
             onLongClick = {},
-            modifier = Modifier.padding(16.dp).width(148.dp),
+            modifier = Modifier.padding(16.dp),
         )
     }
 }

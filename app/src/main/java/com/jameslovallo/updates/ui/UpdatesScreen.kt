@@ -8,9 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -179,7 +178,7 @@ fun UpdatesScreen(
 
                 state.apps.isEmpty() -> EmptyState()
 
-                else -> AppsGrid(
+                else -> AppsList(
                     apps = state.apps,
                     onAppClick = onAppClick,
                     onAppLongPress = onAppLongPress,
@@ -301,17 +300,15 @@ private fun UpdatesTopBar(
 }
 
 @Composable
-private fun AppsGrid(
+private fun AppsList(
     apps: List<AppTileUi>,
     onAppClick: (String) -> Unit,
     onAppLongPress: (String) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 132.dp),
+    LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(items = apps, key = { it.repo }) { app ->
             AppTile(
