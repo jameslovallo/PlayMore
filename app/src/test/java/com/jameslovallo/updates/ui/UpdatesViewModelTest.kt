@@ -1,0 +1,266 @@
+package com.jameslovallo.updates.ui
+
+import com.jameslovallo.updates.FakeGitHub
+import com.jameslovallo.updates.FakePackages
+import com.jameslovallo.updates.FakeUpdater
+import com.jameslovallo.updates.asset
+import com.jameslovallo.updates.data.AppStore
+import com.jameslovallo.updates.data.GitHubException
+import com.jameslovallo.updates.data.RepoInfo
+import com.jameslovallo.updates.data.RepoSearchResult
+import com.jameslovallo.updates.data.TrackedApp
+import com.jameslovallo.updates.data.UpdatesRepository
+import com.jameslovallo.updates.release
+import com.jameslovallo.updates.update.InstallMeta
+import com.jameslovallo.updates.update.InstalledInfo
+import com.jameslovallo.updates.update.UpdateOutcome
+import java.io.File
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class UpdatesViewModelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private var storeCounter = 0
+
+    private class Fixture(
+        val github: FakeGitHub,
+        val packages: FakePackages,
+        val updater: FakeUpdater,
+        val repository: UpdatesRepository,
+        val viewModel: UpdatesViewModel,
+    )
+
+    private fun TestScope.fixture(initial: List<TrackedApp> = emptyList()): Fixture {
+        val store = AppStore(File(temp.root, "apps-${storeCounter++}.json"))
+        if (initial.isNotEmpty()) store.save(initial)
+        val github = FakeGitHub()
+        val packages = FakePackages()
+        val updater = FakeUpdater()
+        val repository = UpdatesRepository(store, github, updater, packages, StandardTestDispatcher(testScheduler))
+        val noIcons = object : IconLoader {
+            override fun load(path: String) = null
+        }
+        val viewModel = UpdatesViewModel(repository, noIcons, StandardTestDispatcher(testScheduler))
+        return Fixture(github, packages, updater, repository, viewModel)
+    }
+
+    /** uiState uses WhileSubscribed, so a collector keeps the state hot for the length of the test. */
+    private fun TestScope.collectState(viewModel: UpdatesViewModel) {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+    }
+
+    private fun withMain(block: suspend TestScope.() -> Unit) = runTest { block() }
+
+    @Test
+    fun showsStoredAppsChecksOnStartAndFlagsUpdatesWithoutShizuku() = withMain {
+        val f = fixture(
+            listOf(
+                TrackedApp(
+                    repo = "owner/app",
+                    name = "App",
+                    packageName = "com.example.app",
+                    versionName = "1.0",
+                    installedKey = "1:10",
+                    versionCode = 10,
+                ),
+            ),
+        )
+        f.packages.installed["com.example.app"] = InstalledInfo("com.example.app", "1.0", 10, "arm64-v8a")
+        f.github.releasesByRepo["owner/app"] = listOf(release(2, "v2", asset("app.apk", 11)))
+
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertEquals("App", tile.name)
+        assertEquals("1.0", tile.version)
+        assertTrue(tile.updateAvailable)
+        assertNull(tile.stage)
+        assertNull(tile.error)
+        assertTrue("no silent install without Shizuku", f.updater.calls.isEmpty())
+    }
+
+    @Test
+    fun appWithoutInstalledVersionShowsNotInstalled() = withMain {
+        val f = fixture(listOf(TrackedApp(repo = "owner/new", name = "New App")))
+        f.github.releasesByRepo["owner/new"] = emptyList()
+
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertEquals("Not installed", tile.version)
+        assertEquals("No release with an APK was found", tile.error)
+    }
+
+    @Test
+    fun searchDebouncesQueriesAndShowsDirectRepoAddRow() = withMain {
+        val f = fixture()
+        f.github.searchResults = listOf(RepoSearchResult("owner/firefox", "A browser", 10))
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.viewModel.onSearchOpen()
+        advanceUntilIdle()
+        assertTrue(f.viewModel.uiState.value.isSearching)
+
+        f.viewModel.onQueryChange("fire")
+        advanceTimeBy(200)
+        runCurrent()
+        assertTrue("search must wait for the debounce", f.github.searchQueries.isEmpty())
+
+        f.viewModel.onQueryChange("firefox")
+        advanceTimeBy(450)
+        advanceUntilIdle()
+
+        var state = f.viewModel.uiState.value
+        assertNull(state.directRepo)
+        assertFalse(state.isSearchLoading)
+        assertEquals(listOf("owner/firefox"), state.searchResults.map { it.fullName })
+        assertEquals(listOf("firefox"), f.github.searchQueries)
+
+        f.viewModel.onQueryChange("owner/tool")
+        advanceUntilIdle()
+        state = f.viewModel.uiState.value
+        assertEquals("owner/tool", state.directRepo)
+        assertTrue(state.searchResults.isEmpty())
+        advanceTimeBy(450)
+        advanceUntilIdle()
+        assertEquals("direct repo input must not call the search API", listOf("firefox"), f.github.searchQueries)
+
+        f.viewModel.onQueryChange("")
+        advanceUntilIdle()
+        state = f.viewModel.uiState.value
+        assertNull(state.directRepo)
+        assertTrue(state.searchResults.isEmpty())
+    }
+
+    @Test
+    fun searchErrorIsShownInThePanel() = withMain {
+        val f = fixture()
+        f.github.failure = GitHubException("GitHub rate limit reached. Try again later.")
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.viewModel.onSearchOpen()
+        f.viewModel.onQueryChange("firefox")
+        advanceTimeBy(450)
+        advanceUntilIdle()
+
+        val state = f.viewModel.uiState.value
+        assertEquals("GitHub rate limit reached. Try again later.", state.searchError)
+        assertFalse(state.isSearchLoading)
+        assertTrue(state.searchResults.isEmpty())
+    }
+
+    @Test
+    fun addingRepoClosesSearchShowsTilesAndMessages() = withMain {
+        val f = fixture()
+        f.github.repos["owner/app"] = RepoInfo("owner/app", "app")
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        f.updater.outcome = { _, key, _ ->
+            UpdateOutcome.Installed(InstallMeta(key, "com.example.app", "1.0", 5, "Example", null))
+        }
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.viewModel.onSearchOpen()
+        f.viewModel.onQueryChange("https://github.com/owner/app")
+        advanceUntilIdle()
+        assertEquals("owner/app", f.viewModel.uiState.value.directRepo)
+
+        f.viewModel.onAddRepo("owner/app")
+        advanceUntilIdle()
+
+        var state = f.viewModel.uiState.value
+        assertFalse(state.isSearching)
+        assertEquals("", state.query)
+        assertEquals(listOf("Example"), state.apps.map { it.name })
+        assertEquals("1.0", state.apps.single().version)
+        assertFalse(state.apps.single().updateAvailable)
+        val message = state.message
+        assertNotNull(message)
+        assertTrue(message!!.text.contains("updated"))
+
+        f.viewModel.onMessageShown(message.id)
+        advanceUntilIdle()
+        assertNull(f.viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun longPressAsksForRemovalConfirmationAndRemovesOnConfirm() = withMain {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.viewModel.onAppLongPress("owner/app")
+        advanceUntilIdle()
+        assertEquals("owner/app", f.viewModel.uiState.value.confirmRemove)
+
+        f.viewModel.onRemoveDismissed()
+        advanceUntilIdle()
+        assertNull(f.viewModel.uiState.value.confirmRemove)
+        assertTrue(f.viewModel.uiState.value.apps.isNotEmpty())
+
+        f.viewModel.onAppLongPress("owner/app")
+        advanceUntilIdle()
+        f.viewModel.onRemoveConfirmed()
+        advanceUntilIdle()
+
+        var state = f.viewModel.uiState.value
+        assertTrue(state.apps.isEmpty())
+        assertNull(state.confirmRemove)
+
+        val messageId = state.message?.id
+        assertNotNull(messageId)
+        f.viewModel.onMessageShown(messageId!!)
+        advanceUntilIdle()
+        assertNull(f.viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun tappingTileRunsUpdateAndShowsProgressFromRepository() = withMain {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        f.updater.outcome = { _, key, _ ->
+            UpdateOutcome.Installed(InstallMeta(key, "com.example.app", "1.0", 5, "App", null))
+        }
+        collectState(f.viewModel)
+        advanceUntilIdle()
+        assertTrue(f.viewModel.uiState.value.apps.single().updateAvailable)
+
+        f.viewModel.onAppClick("owner/app")
+        advanceUntilIdle()
+
+        assertEquals(1, f.updater.calls.size)
+        assertTrue(f.updater.calls.single().allowPermissionRequest)
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertEquals("1.0", tile.version)
+        assertFalse(tile.updateAvailable)
+        assertNull(tile.stage)
+    }
+}
