@@ -72,7 +72,7 @@ fun AppTile(
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onClickLabel = when {
-                    !tile.installed && tile.updateAvailable -> "Install app"
+                    !tile.installed -> "Install app"
                     tile.updateAvailable -> "Update app"
                     else -> "Check for updates"
                 },
@@ -158,7 +158,7 @@ fun AppTile(
                         maxLines = 1,
                     )
 
-                    !tile.installed && tile.updateAvailable -> InstallButton(onClick = onClick)
+                    !tile.installed -> InstallButton(onClick = onClick)
 
                     tile.updateAvailable && tile.nextVersion != null -> Text(
                         text = tile.nextVersion,
@@ -365,7 +365,7 @@ private fun AppTilePreview() {
                 tile = AppTileUi(
                     repo = "owner/fresh",
                     name = "Fresh App",
-                    version = "Not installed",
+                    version = "",
                     nextVersion = "1.0.0",
                     installed = false,
                     updateAvailable = true,

@@ -394,7 +394,7 @@ private fun UpdatesScreenPreview() {
                     AppTileUi(
                         repo = "owner/three",
                         name = "Third App",
-                        version = "Not installed",
+                        version = "",
                         installed = false,
                         updateAvailable = true,
                     ),

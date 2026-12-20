@@ -331,7 +331,7 @@ class UpdatesViewModel(
     ): AppTileUi = AppTileUi(
         repo = repo,
         name = name,
-        version = versionName ?: "Not installed",
+        version = versionName.orEmpty(),
         author = repo.substringBefore('/'),
         nextVersion = latestTag?.removePrefix("v")?.takeIf { it.isNotBlank() },
         icon = icon,

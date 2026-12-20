@@ -119,7 +119,7 @@ class UpdatesViewModelTest {
     }
 
     @Test
-    fun appWithoutInstalledVersionShowsNotInstalled() = withMain {
+    fun appWithoutInstalledVersionHasNoVersionAndIsNotInstalled() = withMain {
         val f = fixture(listOf(TrackedApp(repo = "owner/new", name = "New App")))
         f.github.releasesByRepo["owner/new"] = emptyList()
 
@@ -127,7 +127,8 @@ class UpdatesViewModelTest {
         advanceUntilIdle()
 
         val tile = f.viewModel.uiState.value.apps.single()
-        assertEquals("Not installed", tile.version)
+        assertEquals("", tile.version)
+        assertFalse(tile.installed)
         assertEquals("No release with an APK was found", tile.error)
     }
 
