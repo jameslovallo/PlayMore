@@ -134,6 +134,7 @@ fun AppTile(
                     actionRunning -> ActionProgress(
                         startedAtMillis = tile.buildStartedAtMillis,
                         previousDurationMillis = tile.previousBuildDurationMillis,
+                        building = tile.buildInProgress,
                     )
 
                     confirming -> Text(
@@ -177,7 +178,7 @@ internal fun actionProgressFraction(nowMillis: Long, startedAtMillis: Long?, pre
 }
 
 @Composable
-private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?) {
+private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?, building: Boolean) {
     val progress by produceState<Float?>(
         initialValue = actionProgressFraction(System.currentTimeMillis(), startedAtMillis, previousDurationMillis),
         key1 = startedAtMillis,
@@ -195,20 +196,31 @@ private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?
         }
     }
     val fraction = progress
-    Box(
-        modifier = Modifier.size(18.dp).semantics { contentDescription = "Action running" },
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = Modifier.semantics { contentDescription = if (building) "Building" else "Action running" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (fraction == null) {
-            CircularProgressIndicator(
-                modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.dp,
-            )
-        } else {
-            CircularProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.dp,
+        Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            if (fraction == null) {
+                CircularProgressIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                CircularProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxSize(),
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+        if (building) {
+            Text(
+                text = "Building",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
             )
         }
     }
