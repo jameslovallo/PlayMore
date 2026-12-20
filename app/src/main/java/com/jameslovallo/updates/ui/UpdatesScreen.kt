@@ -183,8 +183,8 @@ fun UpdatesScreen(
                 return Offset.Zero
             }
 
-            override suspend fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.Drag) return Offset.Zero
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
                 if (isSyncingState.value || isSearchingState.value) return Offset.Zero
                 if (available.y <= 0f) return Offset.Zero
                 pullOffset.floatValue = (pullOffset.floatValue + available.y * 0.5f).coerceAtMost(maxPullPx)
