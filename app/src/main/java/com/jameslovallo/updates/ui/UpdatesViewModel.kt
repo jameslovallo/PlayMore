@@ -331,21 +331,28 @@ class UpdatesViewModel(
         progress: UpdateProgress?,
         icon: ImageBitmap?,
         activeBuild: ActiveBuild?,
-    ): AppTileUi = AppTileUi(
-        repo = repo,
-        name = name,
-        version = versionName.orEmpty(),
-        author = repo.substringBefore('/'),
-        nextVersion = latestTag?.removePrefix("v")?.takeIf { it.isNotBlank() },
-        icon = icon,
-        installed = versionName != null,
-        updateAvailable = updateAvailable,
-        stage = progress?.stage,
-        error = progress?.error,
-        buildInProgress = activeBuild != null,
-        buildStartedAtMillis = activeBuild?.startedAtMillis,
-        previousBuildDurationMillis = activeBuild?.previousDurationMillis,
-    )
+    ): AppTileUi {
+        val currentVersion = versionName?.trim()?.takeIf { it.isNotBlank() }
+        val latestVersion = latestTag?.removePrefix("v")?.trim()?.takeIf { it.isNotBlank() }
+        // A release with the same version name is not an update the tile should show.
+        val sameVersion = currentVersion != null && latestVersion != null &&
+            currentVersion.removePrefix("v").equals(latestVersion, ignoreCase = true)
+        return AppTileUi(
+            repo = repo,
+            name = name,
+            version = currentVersion.orEmpty(),
+            author = repo.substringBefore('/'),
+            nextVersion = latestVersion?.takeIf { !sameVersion },
+            icon = icon,
+            installed = versionName != null,
+            updateAvailable = updateAvailable && !sameVersion,
+            stage = progress?.stage,
+            error = progress?.error,
+            buildInProgress = activeBuild != null,
+            buildStartedAtMillis = activeBuild?.startedAtMillis,
+            previousBuildDurationMillis = activeBuild?.previousDurationMillis,
+        )
+    }
 
     companion object {
         private const val DEBOUNCE_MS = 400L

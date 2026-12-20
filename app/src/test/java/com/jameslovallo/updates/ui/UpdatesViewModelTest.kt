@@ -119,6 +119,31 @@ class UpdatesViewModelTest {
     }
 
     @Test
+    fun tileWithSameVersionAsLatestReleaseDoesNotShowAnUpdate() = withMain {
+        val f = fixture(
+            listOf(
+                TrackedApp(
+                    repo = "owner/app",
+                    name = "App",
+                    packageName = "com.example.app",
+                    versionName = "1.0",
+                    versionCode = 10,
+                ),
+            ),
+        )
+        f.packages.installed["com.example.app"] = InstalledInfo("com.example.app", "1.0", 10, "arm64-v8a")
+        f.github.releasesByRepo["owner/app"] = listOf(release(2, "v1.0", asset("app.apk", 11)))
+
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertEquals("1.0", tile.version)
+        assertNull(tile.nextVersion)
+        assertFalse(tile.updateAvailable)
+    }
+
+    @Test
     fun appWithoutInstalledVersionHasNoVersionAndIsNotInstalled() = withMain {
         val f = fixture(listOf(TrackedApp(repo = "owner/new", name = "New App")))
         f.github.releasesByRepo["owner/new"] = emptyList()

@@ -215,19 +215,19 @@ private fun ActionProgress(
         else -> "Action running"
     }
     Box(
-        modifier = Modifier.size(18.dp).semantics { contentDescription = label },
+        modifier = Modifier.size(26.dp).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         if (fraction == null) {
             CircularProgressIndicator(
                 modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.dp,
+                strokeWidth = 2.5.dp,
             )
         } else {
             CircularProgressIndicator(
                 progress = { fraction },
                 modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.dp,
+                strokeWidth = 2.5.dp,
             )
         }
         when {
@@ -235,14 +235,14 @@ private fun ActionProgress(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(9.dp),
+                modifier = Modifier.size(14.dp),
             )
 
             downloading -> Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(9.dp).rotate(90f),
+                modifier = Modifier.size(14.dp).rotate(90f),
             )
         }
     }
