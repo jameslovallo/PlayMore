@@ -58,8 +58,10 @@ fun AppTile(
         tile.stage == UpdateStage.INSTALLING
     val checkingOnly = tile.stage == UpdateStage.CHECKING && !tile.updateAvailable && !tile.buildInProgress
     val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
-    val showArrow = !checkingOnly && (actionRunning || confirming || tile.updateAvailable)
-    val upToDate = tile.stage == null && tile.error == null && !tile.updateAvailable
+    // A not-installed app is a fresh install, not an upgrade, so it gets no version arrow.
+    val installingFresh = !tile.installed && tile.stage == null && tile.error == null
+    val showArrow = !checkingOnly && !installingFresh && (actionRunning || confirming || tile.updateAvailable)
+    val upToDate = tile.stage == null && tile.error == null && !tile.updateAvailable && tile.installed
     Surface(
         modifier = modifier
             .height(116.dp)
@@ -67,7 +69,11 @@ fun AppTile(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
-                onClickLabel = if (tile.updateAvailable) "Update app" else "Check for updates",
+                onClickLabel = when {
+                    !tile.installed && tile.updateAvailable -> "Install app"
+                    tile.updateAvailable -> "Update app"
+                    else -> "Check for updates"
+                },
                 onLongClickLabel = "Remove app",
             ),
         shape = shape,
@@ -139,6 +145,13 @@ fun AppTile(
 
                     confirming -> Text(
                         text = "Confirm",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+
+                    tile.updateAvailable && !tile.installed -> Text(
+                        text = "Install",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -296,6 +309,7 @@ private fun AppTilePreview() {
                     name = "Example App",
                     version = "2.4.1",
                     nextVersion = "2.5.0",
+                    installed = true,
                     updateAvailable = true,
                 ),
                 onClick = {},

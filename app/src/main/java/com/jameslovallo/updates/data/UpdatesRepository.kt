@@ -281,7 +281,12 @@ class UpdatesRepository(
             val fresh = incoming
                 .filter { known.add(it.repo.lowercase()) }
                 .map { app ->
-                    TrackedApp(repo = app.repo, name = app.name.ifBlank { app.repo.substringAfter('/') })
+                    // Keep the package name so the local package manager can report the installed version.
+                    TrackedApp(
+                        repo = app.repo,
+                        name = app.name.ifBlank { app.repo.substringAfter('/') },
+                        packageName = app.packageName,
+                    )
                 }
             if (fresh.isNotEmpty()) commitApps { it + fresh }
             fresh
