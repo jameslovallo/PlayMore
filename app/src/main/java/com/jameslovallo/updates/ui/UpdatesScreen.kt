@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -358,9 +359,14 @@ private fun AppsGrid(
     onAppClick: (String) -> Unit,
     onAppLongPress: (String) -> Unit,
 ) {
+    val configuration = LocalConfiguration.current
     LazyVerticalGrid(
-        // 260dp gives 2 columns at 768dp wide and 3 columns at 1024dp wide, with 16dp padding and 12dp gaps.
-        columns = GridCells.Adaptive(minSize = 260.dp),
+        // Phones in portrait keep two columns; wider screens fit 260dp tiles, so 2 at 768dp and 3 at 1024dp.
+        columns = if (configuration.screenWidthDp < 600) {
+            GridCells.Fixed(2)
+        } else {
+            GridCells.Adaptive(minSize = 260.dp)
+        },
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
