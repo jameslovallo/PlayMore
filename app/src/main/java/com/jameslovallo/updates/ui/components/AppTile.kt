@@ -309,7 +309,7 @@ internal fun EmptyState(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Tap the search icon and enter a GitHub repo like owner/app.",
+            text = "Tap the plus icon and enter a GitHub repo like owner/app.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

@@ -25,9 +25,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -105,7 +105,7 @@ fun UpdatesRoute(viewModel: UpdatesViewModel) {
     )
 }
 
-/** Stateless screen: one grid of tracked apps, or the search panel while the search icon is active. */
+/** Stateless screen: one grid of tracked apps, or the search panel while the add icon is active. */
 @Composable
 fun UpdatesScreen(
     state: UpdatesUiState,
@@ -299,15 +299,15 @@ private fun UpdatesTopBar(
             actions = {
                 IconButton(onClick = onSettingsClick) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
+                        imageVector = Icons.Outlined.Settings,
                         contentDescription = "Sync settings",
                         modifier = Modifier.size(24.dp),
                     )
                 }
                 IconButton(onClick = onSearchOpen) {
                     Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Find apps by GitHub repo",
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Add app by GitHub repo",
                         modifier = Modifier.size(24.dp),
                     )
                 }
