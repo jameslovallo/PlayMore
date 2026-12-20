@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -214,11 +215,21 @@ fun UpdatesScreen(
         topBar = {
             UpdatesTopBar(
                 state = state,
-                onSearchOpen = onSearchOpen,
                 onSearchClose = onSearchClose,
                 onQueryChange = onQueryChange,
                 onSettingsClick = { showSettings = true },
             )
+        },
+        floatingActionButton = {
+            // Hidden while searching, so the button only opens the add flow once.
+            if (!state.isSearching) {
+                FloatingActionButton(onClick = onSearchOpen) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Add app by GitHub repo",
+                    )
+                }
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
@@ -288,7 +299,6 @@ fun UpdatesScreen(
 @Composable
 private fun UpdatesTopBar(
     state: UpdatesUiState,
-    onSearchOpen: () -> Unit,
     onSearchClose: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSettingsClick: () -> Unit,
@@ -301,13 +311,6 @@ private fun UpdatesTopBar(
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = "Sync settings",
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                IconButton(onClick = onSearchOpen) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Add app by GitHub repo",
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -390,7 +393,8 @@ private fun AppsGrid(
             GridCells.Adaptive(minSize = 260.dp)
         },
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        // Extra bottom space keeps the last row clear of the add button.
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 80.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
