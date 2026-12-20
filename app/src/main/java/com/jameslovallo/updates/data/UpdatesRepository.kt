@@ -82,13 +82,13 @@ class UpdatesRepository(
                 // A single failing app must not stop the other checks.
             }
         }
+        refreshBuildStatus()
     }
 
     /** Background worker: check every app and silently install updates when Shizuku permission is granted. */
     suspend fun backgroundUpdate() {
         try {
             refreshAndCheck(allowSilentInstall = true)
-            refreshBuildStatus()
         } finally {
             updater.cleanup()
         }
@@ -371,6 +371,7 @@ class UpdatesRepository(
                     _events.tryEmit("${app.name}: $message")
                 }
             }
+            refreshBuildStatus()
         }
 
     // ---- Internals ----

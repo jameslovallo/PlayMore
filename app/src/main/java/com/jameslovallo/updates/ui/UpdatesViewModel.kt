@@ -177,7 +177,10 @@ class UpdatesViewModel(
     }
 
     fun onAppClick(repo: String) {
-        viewModelScope.launch { repository.updateApp(repo) }
+        viewModelScope.launch {
+            repository.updateApp(repo)
+            repository.refreshBuildStatus()
+        }
     }
 
     fun onAppLongPress(repo: String) {

@@ -56,8 +56,10 @@ fun AppTile(
         tile.stage == UpdateStage.CHECKING ||
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING
+    val checkingOnly = tile.stage == UpdateStage.CHECKING && !tile.updateAvailable && !tile.buildInProgress
     val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
-    val showArrow = actionRunning || confirming || tile.updateAvailable
+    val showArrow = !checkingOnly && (actionRunning || confirming || tile.updateAvailable)
+    val upToDate = tile.stage == null && tile.error == null && !tile.updateAvailable
     Surface(
         modifier = modifier
             .height(116.dp)
@@ -153,6 +155,13 @@ fun AppTile(
                         text = "Update",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+
+                    upToDate -> Text(
+                        text = "Up to date",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
