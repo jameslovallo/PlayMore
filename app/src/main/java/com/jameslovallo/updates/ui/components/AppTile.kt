@@ -118,9 +118,10 @@ fun AppTile(
                     )
                 }
             }
+            // Bottom-aligned so the version text keeps its place when the taller progress ring shows on the right.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
             ) {
                 if (tile.installed) {
                     Text(
