@@ -24,6 +24,40 @@ class AppStore(private val file: File) {
     }
 }
 
+/** Contents of the shared backup file: the tracked apps and the optional GitHub token. */
+data class BackupFile(
+    val apps: List<TrackedApp>,
+    val githubToken: String?,
+)
+
+/**
+ * Encodes and decodes the shared apps file. New files are a JSON object with the apps and the GitHub token,
+ * so devices that share the file also share the token. A plain JSON array of apps from older versions is
+ * still accepted.
+ */
+object BackupJson {
+    fun encode(apps: List<TrackedApp>, githubToken: String?): String {
+        val o = JSONObject()
+        o.put("version", 1)
+        githubToken?.trim()?.takeIf { it.isNotEmpty() }?.let { o.put("githubToken", it) }
+        o.put("apps", JSONArray(AppJson.encode(apps)))
+        return o.toString(2)
+    }
+
+    fun decode(text: String): BackupFile {
+        val trimmed = text.trim()
+        if (trimmed.startsWith("[")) return BackupFile(AppJson.decode(trimmed), githubToken = null)
+        val o = JSONObject(trimmed)
+        val appsArray = o.optJSONArray("apps") ?: JSONArray()
+        val token = if (!o.has("githubToken") || o.isNull("githubToken")) {
+            null
+        } else {
+            o.optString("githubToken").trim().takeIf { it.isNotEmpty() }
+        }
+        return BackupFile(AppJson.decode(appsArray.toString()), token)
+    }
+}
+
 object AppJson {
     fun encode(apps: List<TrackedApp>): String {
         val array = JSONArray()

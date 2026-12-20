@@ -13,7 +13,7 @@ interface GitHubAuth {
     fun clearToken()
 }
 
-/** Saves the token in app-private storage. Backup and device transfer exclude this data. */
+/** Saves the token in app-private storage. The apps file export can include the token to share it. */
 class SharedPreferencesGitHubAuth(context: Context) : GitHubAuth {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val _hasToken = MutableStateFlow(readToken() != null)

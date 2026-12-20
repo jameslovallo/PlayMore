@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Settings bottom sheet: GitHub access token and export/sync of the tracked apps JSON file.
- * The token is never shown in full and stays on this device.
+ * The token is never shown in full. Exported apps files include the token so other devices can use it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,7 +79,7 @@ fun SettingsSheet(
                 text = if (hasToken) {
                     "A token is saved on this device. Paste a new token to replace it, or remove it."
                 } else {
-                    "Add a GitHub personal access token to raise the API limit. A classic token with no scopes is enough for public repos. The token stays on this device."
+                    "Add a GitHub personal access token to raise the API limit. A classic token with no scopes is enough for public repos. The token is saved here and in your exported apps file."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -141,7 +141,7 @@ fun SettingsSheet(
             Text(text = "Apps file", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Export your added apps as a JSON file. Sync from a file to select the shared JSON file. The app syncs with that file on startup and when you pull to refresh.",
+                text = "Export your added apps as a JSON file. The file includes your GitHub token so other devices can share it. Sync from a file to select the shared JSON file. The app syncs with that file on startup and when you pull to refresh.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

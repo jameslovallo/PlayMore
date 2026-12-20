@@ -154,6 +154,22 @@ class UpdatesViewModelTest {
     }
 
     @Test
+    fun syncFileSharesTokenAndExportIncludesIt() = withMain {
+        val f = fixture()
+        f.syncFileStore.uri = "content://test/apps.json"
+        f.syncFileStore.content =
+            """{"version":1,"githubToken":"ghp_from_file","apps":[{"repo":"owner/fromfile","name":"From File","packageName":"com.example.fromfile"}]}"""
+
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        assertEquals("ghp_from_file", f.auth.token())
+        assertTrue(f.auth.hasToken.value)
+        assertTrue(f.syncFileStore.content.orEmpty().contains("ghp_from_file"))
+        assertTrue(f.viewModel.exportAppsJson().contains("ghp_from_file"))
+    }
+
+    @Test
     fun searchDebouncesQueriesAndShowsDirectRepoAddRow() = withMain {
         val f = fixture()
         f.github.searchResults = listOf(RepoSearchResult("owner/firefox", "A browser", 10))

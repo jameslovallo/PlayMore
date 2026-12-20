@@ -380,6 +380,32 @@ class UpdatesRepositoryTest {
     }
 
     @Test
+    fun exportAndSyncJsonShareTheGithubToken() = runTest {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        val exported = f.repository.exportJson("ghp_secret")
+        val decoded = BackupJson.decode(exported)
+        assertEquals("ghp_secret", decoded.githubToken)
+        assertEquals(listOf("owner/app"), decoded.apps.map { it.repo })
+
+        val fresh = fixture()
+        val empty = UpdatesRepository(
+            AppStore(File(temp.root, "empty.json")),
+            fresh.github,
+            fresh.updater,
+            fresh.packages,
+            StandardTestDispatcher(testScheduler),
+        )
+        val text = """{"version":1,"githubToken":"ghp_from_file","apps":[{"repo":"owner/new","name":"New"}]}"""
+        assertEquals("ghp_from_file", empty.syncFromJson(text, checkNewApps = false, announce = false))
+        assertEquals(listOf("owner/new"), empty.apps.value.map { it.repo })
+
+        assertNull(
+            empty.syncFromJson("""[{"repo":"owner/old","name":"Old"}]""", checkNewApps = false, announce = false),
+        )
+        assertTrue(empty.apps.value.any { it.repo == "owner/old" })
+    }
+
+    @Test
     fun upToDateAppIsReportedWithoutCallingTheUpdater() = runTest {
         val f = fixture(
             listOf(

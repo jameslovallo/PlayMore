@@ -226,8 +226,8 @@ class UpdatesViewModel(
         emitMessage("GitHub token removed")
     }
 
-    /** Returns the tracked apps as JSON, ready to write to the user's selected file. */
-    fun exportAppsJson(): String = repository.exportJson()
+    /** Returns the tracked apps and the GitHub token as JSON, ready to write to the user's selected file. */
+    fun exportAppsJson(): String = repository.exportJson(auth.token())
 
     fun onExportFinished(success: Boolean) {
         emitMessage(if (success) "Apps exported" else "Could not export apps")
@@ -257,13 +257,16 @@ class UpdatesViewModel(
                 if (text == null) {
                     if (announce) emitMessage("Could not read apps file")
                 } else {
-                    repository.syncFromJson(text, checkNewApps = false, announce = announce)
+                    val token = repository.syncFromJson(text, checkNewApps = false, announce = announce)
+                    if (token != null && token != auth.token()) {
+                        auth.saveToken(token)
+                    }
                     readOk = true
                 }
             }
             repository.refreshAndCheck(allowSilentInstall = true)
             if (readOk) {
-                val written = syncFileStore.writeSelected(repository.exportJson())
+                val written = syncFileStore.writeSelected(repository.exportJson(auth.token()))
                 if (!written && announce) emitMessage("Could not write apps file")
             }
         } finally {

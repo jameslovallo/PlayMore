@@ -256,26 +256,30 @@ class UpdatesRepository(
         true
     }
 
-    /** Returns the tracked apps in the same JSON format that the local store uses. */
-    fun exportJson(): String = synchronized(saveLock) { AppJson.encode(_apps.value) }
+    /** Returns the tracked apps as a backup file, with the GitHub token when one is given. */
+    fun exportJson(githubToken: String? = null): String =
+        synchronized(saveLock) { BackupJson.encode(_apps.value, githubToken) }
 
     /**
      * Merges apps from an exported JSON file into the tracked list. Apps that are already tracked stay as they are.
      * Newly added apps are checked against GitHub so their latest version shows up.
+     * Returns the GitHub token from the file, or null when the file has none.
      */
     suspend fun syncFromJson(
         text: String,
         checkNewApps: Boolean = true,
         announce: Boolean = true,
-    ) = withContext(ioDispatcher) {
-        val incoming = try {
-            AppJson.decode(text)
+    ): String? = withContext(ioDispatcher) {
+        val backup = try {
+            BackupJson.decode(text)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             if (announce) _events.tryEmit("Could not read apps file")
-            return@withContext
+            return@withContext null
         }
+        val incoming = backup.apps
+        val token = backup.githubToken
         val added = synchronized(saveLock) {
             val known = _apps.value.mapTo(mutableSetOf()) { it.repo.lowercase() }
             val fresh = incoming
@@ -296,7 +300,7 @@ class UpdatesRepository(
         }
         if (added.isEmpty()) {
             if (announce) _events.tryEmit("No new apps in that file")
-            return@withContext
+            return@withContext token
         }
         if (checkNewApps) {
             for (app in added) {
@@ -312,6 +316,7 @@ class UpdatesRepository(
         if (announce) {
             _events.tryEmit(if (added.size == 1) "Synced 1 app from file" else "Synced ${added.size} apps from file")
         }
+        token
     }
 
     suspend fun removeApp(repo: String) = withContext(ioDispatcher) {

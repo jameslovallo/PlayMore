@@ -64,6 +64,31 @@ class AppStoreTest {
     }
 
     @Test
+    fun backupJsonIncludesTokenAndStillReadsLegacyArray() {
+        val apps = listOf(
+            TrackedApp(
+                repo = "owner/app",
+                name = "App",
+                packageName = "com.example.app",
+                versionName = "1.0",
+                installedKey = "1:2",
+            ),
+        )
+
+        val decoded = BackupJson.decode(BackupJson.encode(apps, "ghp_secret"))
+        assertEquals("ghp_secret", decoded.githubToken)
+        assertEquals(apps, decoded.apps)
+
+        val noToken = BackupJson.decode(BackupJson.encode(apps, null))
+        assertEquals(null, noToken.githubToken)
+        assertEquals(apps, noToken.apps)
+
+        val legacy = BackupJson.decode("""[{"repo":"owner/old","name":"Old"}]""")
+        assertEquals(null, legacy.githubToken)
+        assertEquals("owner/old", legacy.apps.single().repo)
+    }
+
+    @Test
     fun loadReturnsEmptyListForMissingOrCorruptFile() {
         val missing = AppStore(File(temp.root, "missing.json"))
         assertTrue(missing.load().isEmpty())
