@@ -63,7 +63,6 @@ fun AppTile(
     val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
     // Only an installed app can upgrade, so only it gets the version arrow. Progress replaces the arrow.
     val showArrow = tile.installed && !actionRunning && (confirming || tile.updateAvailable)
-    val upToDate = tile.stage == null && tile.error == null && !tile.updateAvailable && tile.installed
     Surface(
         modifier = modifier
             .height(116.dp)
@@ -172,13 +171,6 @@ fun AppTile(
                         text = "Update",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-
-                    upToDate -> Text(
-                        text = "Up to date",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
