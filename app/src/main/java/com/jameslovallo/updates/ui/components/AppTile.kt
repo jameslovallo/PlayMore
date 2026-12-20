@@ -56,13 +56,14 @@ fun AppTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = MaterialTheme.shapes.largeIncreased
+    // The system installer asks for confirmation, so the tile keeps showing the ring and does not wait.
     val actionRunning = tile.buildInProgress ||
         tile.stage == UpdateStage.CHECKING ||
         tile.stage == UpdateStage.DOWNLOADING ||
-        tile.stage == UpdateStage.INSTALLING
-    val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
+        tile.stage == UpdateStage.INSTALLING ||
+        tile.stage == UpdateStage.AWAITING_CONFIRMATION
     // Only an installed app can upgrade, so only it gets the version arrow. Progress replaces the arrow.
-    val showArrow = tile.installed && !actionRunning && (confirming || tile.updateAvailable)
+    val showArrow = tile.installed && !actionRunning && tile.updateAvailable
     Surface(
         modifier = modifier
             .height(116.dp)
@@ -148,13 +149,6 @@ fun AppTile(
                         previousDurationMillis = tile.previousBuildDurationMillis,
                         building = tile.buildInProgress,
                         downloading = tile.stage == UpdateStage.DOWNLOADING,
-                    )
-
-                    confirming -> Text(
-                        text = "Confirm",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
                     )
 
                     !tile.installed -> InstallButton(onClick = onClick)
