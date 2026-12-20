@@ -7,6 +7,7 @@ import com.jameslovallo.updates.data.ReleaseAsset
 import com.jameslovallo.updates.data.ReleaseInfo
 import com.jameslovallo.updates.data.RepoInfo
 import com.jameslovallo.updates.data.RepoSearchResult
+import com.jameslovallo.updates.data.SyncFileStore
 import com.jameslovallo.updates.data.TrackedApp
 import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.update.ApkArchiveInfo
@@ -63,6 +64,24 @@ class FakeGitHub : GitHubApi {
     override suspend fun activeBuild(repo: String): ActiveBuild? {
         failure?.let { throw it }
         return activeBuilds[repo.lowercase()]
+    }
+}
+
+class FakeSyncFileStore(var uri: String? = null, var content: String? = null) : SyncFileStore {
+    var writes = 0
+
+    override fun selectedUri(): String? = uri
+
+    override fun select(uri: String) {
+        this.uri = uri
+    }
+
+    override suspend fun readSelected(): String? = content
+
+    override suspend fun writeSelected(text: String): Boolean {
+        content = text
+        writes += 1
+        return true
     }
 }
 

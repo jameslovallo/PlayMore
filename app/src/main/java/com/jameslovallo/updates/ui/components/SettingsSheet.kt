@@ -141,7 +141,7 @@ fun SettingsSheet(
             Text(text = "Apps file", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Export your added apps as a JSON file. Sync from a file to add the apps in it that are not on this device yet.",
+                text = "Export your added apps as a JSON file. Sync from a file to select the shared JSON file. The app syncs with that file on startup and when you pull to refresh.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

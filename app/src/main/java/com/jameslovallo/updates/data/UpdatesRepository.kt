@@ -263,13 +263,17 @@ class UpdatesRepository(
      * Merges apps from an exported JSON file into the tracked list. Apps that are already tracked stay as they are.
      * Newly added apps are checked against GitHub so their latest version shows up.
      */
-    suspend fun syncFromJson(text: String) = withContext(ioDispatcher) {
+    suspend fun syncFromJson(
+        text: String,
+        checkNewApps: Boolean = true,
+        announce: Boolean = true,
+    ) = withContext(ioDispatcher) {
         val incoming = try {
             AppJson.decode(text)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            _events.tryEmit("Could not read apps file")
+            if (announce) _events.tryEmit("Could not read apps file")
             return@withContext
         }
         val added = synchronized(saveLock) {
@@ -283,19 +287,23 @@ class UpdatesRepository(
             fresh
         }
         if (added.isEmpty()) {
-            _events.tryEmit("No new apps in that file")
+            if (announce) _events.tryEmit("No new apps in that file")
             return@withContext
         }
-        for (app in added) {
-            try {
-                checkAppInternal(app.repo, allowSilentInstall = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // One failing app must not stop the other checks.
+        if (checkNewApps) {
+            for (app in added) {
+                try {
+                    checkAppInternal(app.repo, allowSilentInstall = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // One failing app must not stop the other checks.
+                }
             }
         }
-        _events.tryEmit(if (added.size == 1) "Synced 1 app from file" else "Synced ${added.size} apps from file")
+        if (announce) {
+            _events.tryEmit(if (added.size == 1) "Synced 1 app from file" else "Synced ${added.size} apps from file")
+        }
     }
 
     suspend fun removeApp(repo: String) = withContext(ioDispatcher) {

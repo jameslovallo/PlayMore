@@ -1,23 +1,35 @@
 package com.jameslovallo.updates.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,19 +44,31 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,8 +105,8 @@ fun UpdatesRoute(viewModel: UpdatesViewModel) {
         onClearToken = viewModel::onClearToken,
         onExportApps = viewModel::exportAppsJson,
         onExportFinished = viewModel::onExportFinished,
-        onSyncApps = viewModel::onSyncJson,
-        onSyncFileUnreadable = viewModel::onSyncFileUnreadable,
+        onSyncFileSelected = viewModel::onSyncFileSelected,
+        onPullRefresh = viewModel::onPullRefresh,
     )
 }
 
@@ -103,8 +127,8 @@ fun UpdatesScreen(
     onClearToken: () -> Unit,
     onExportApps: () -> String,
     onExportFinished: (Boolean) -> Unit,
-    onSyncApps: (String) -> Unit,
-    onSyncFileUnreadable: () -> Unit,
+    onSyncFileSelected: (String) -> Unit,
+    onPullRefresh: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showSettings by remember { mutableStateOf(false) }
@@ -127,22 +151,69 @@ fun UpdatesScreen(
             }
         }
     }
-    val syncLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val text = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader(Charsets.UTF_8)
-                            ?.use { it.readText() }
-                    }.getOrNull()
+    val syncContract = remember {
+        object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(context: Context, input: Array<String>): Intent =
+                super.createIntent(context, input).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+        }
+    }
+    val syncLauncher = rememberLauncherForActivityResult(syncContract) { uri ->
+        if (uri != null) onSyncFileSelected(uri.toString())
+    }
+
+    val density = LocalDensity.current
+    val pullThresholdPx = with(density) { 72.dp.toPx() }
+    val maxPullPx = pullThresholdPx * 2f
+    val pullOffset = remember { mutableFloatStateOf(0f) }
+    val isSyncingState = rememberUpdatedState(state.isSyncing)
+    val isSearchingState = rememberUpdatedState(state.isSearching)
+    val onPullRefreshState = rememberUpdatedState(onPullRefresh)
+    val pullConnection = remember(pullThresholdPx, maxPullPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isSyncingState.value || isSearchingState.value) return Offset.Zero
+                if (available.y < 0f && pullOffset.floatValue > 0f) {
+                    val newValue = (pullOffset.floatValue + available.y).coerceAtLeast(0f)
+                    val consumed = newValue - pullOffset.floatValue
+                    pullOffset.floatValue = newValue
+                    return Offset(0f, consumed)
                 }
-                if (text == null) onSyncFileUnreadable() else onSyncApps(text)
+                return Offset.Zero
+            }
+
+            override suspend fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.Drag) return Offset.Zero
+                if (isSyncingState.value || isSearchingState.value) return Offset.Zero
+                if (available.y <= 0f) return Offset.Zero
+                pullOffset.floatValue = (pullOffset.floatValue + available.y * 0.5f).coerceAtMost(maxPullPx)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val current = pullOffset.floatValue
+                if (current <= 0f) return Velocity.Zero
+                val trigger = !isSyncingState.value && !isSearchingState.value && current >= pullThresholdPx
+                if (trigger) onPullRefreshState.value()
+                animate(
+                    initialValue = current,
+                    targetValue = 0f,
+                    animationSpec = if (trigger) tween(180) else spring(),
+                ) { value, _ -> pullOffset.floatValue = value }
+                return available
             }
         }
     }
+    val infinite = rememberInfiniteTransition(label = "sync")
+    val spinAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "syncSpin",
+    )
+    val syncRotation = if (state.isSyncing) spinAngle else (pullOffset.floatValue / pullThresholdPx) * 360f
+
     val currentMessage = state.message
     LaunchedEffect(currentMessage?.id) {
         if (currentMessage != null) {
@@ -157,6 +228,8 @@ fun UpdatesScreen(
         topBar = {
             UpdatesTopBar(
                 state = state,
+                syncRotation = syncRotation,
+                onPullRefresh = onPullRefresh,
                 onSearchOpen = onSearchOpen,
                 onSearchClose = onSearchClose,
                 onQueryChange = onQueryChange,
@@ -165,7 +238,7 @@ fun UpdatesScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding).nestedScroll(pullConnection)) {
             when {
                 state.isSearching -> SearchPanel(
                     query = state.query,
@@ -228,9 +301,12 @@ fun UpdatesScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UpdatesTopBar(
     state: UpdatesUiState,
+    syncRotation: Float,
+    onPullRefresh: () -> Unit,
     onSearchOpen: () -> Unit,
     onSearchClose: () -> Unit,
     onQueryChange: (String) -> Unit,
@@ -240,15 +316,27 @@ private fun UpdatesTopBar(
         AppTopBar(
             title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium) },
             actions = {
-                IconButton(onClick = onSettingsClick) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onPullRefresh,
+                            onLongClick = onSettingsClick,
+                            onClickLabel = "Sync now",
+                            onLongClickLabel = "Settings",
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Settings",
-                        tint = if (state.hasGithubToken) {
+                        painter = painterResource(R.drawable.ic_sync),
+                        contentDescription = "Sync",
+                        tint = if (state.isSyncing || state.hasGithubToken) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = syncRotation },
                     )
                 }
                 IconButton(onClick = onSearchOpen) {
@@ -354,8 +442,8 @@ private fun UpdatesScreenPreview() {
             onClearToken = {},
             onExportApps = { "[]" },
             onExportFinished = {},
-            onSyncApps = {},
-            onSyncFileUnreadable = {},
+            onSyncFileSelected = {},
+            onPullRefresh = {},
         )
     }
 }

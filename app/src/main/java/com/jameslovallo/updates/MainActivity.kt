@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             UpdatesTheme {
                 val viewModel: UpdatesViewModel = viewModel(
-                    factory = UpdatesViewModel.factory(container.repository, container.githubAuth),
+                    factory = UpdatesViewModel.factory(container.repository, container.githubAuth, container.syncFileStore),
                 )
                 UpdatesRoute(viewModel)
             }

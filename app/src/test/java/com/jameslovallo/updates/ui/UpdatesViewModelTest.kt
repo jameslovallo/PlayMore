@@ -3,6 +3,7 @@ package com.jameslovallo.updates.ui
 import com.jameslovallo.updates.FakeGitHub
 import com.jameslovallo.updates.FakeGitHubAuth
 import com.jameslovallo.updates.FakePackages
+import com.jameslovallo.updates.FakeSyncFileStore
 import com.jameslovallo.updates.FakeUpdater
 import com.jameslovallo.updates.asset
 import com.jameslovallo.updates.data.ActiveBuild
@@ -52,6 +53,7 @@ class UpdatesViewModelTest {
         val packages: FakePackages,
         val updater: FakeUpdater,
         val auth: FakeGitHubAuth,
+        val syncFileStore: FakeSyncFileStore,
         val repository: UpdatesRepository,
         val viewModel: UpdatesViewModel,
     )
@@ -63,12 +65,19 @@ class UpdatesViewModelTest {
         val packages = FakePackages()
         val updater = FakeUpdater()
         val auth = FakeGitHubAuth()
+        val syncFileStore = FakeSyncFileStore()
         val repository = UpdatesRepository(store, github, updater, packages, StandardTestDispatcher(testScheduler))
         val noIcons = object : IconLoader {
             override fun load(path: String) = null
         }
-        val viewModel = UpdatesViewModel(repository, noIcons, auth, StandardTestDispatcher(testScheduler))
-        return Fixture(github, packages, updater, auth, repository, viewModel)
+        val viewModel = UpdatesViewModel(
+            repository,
+            noIcons,
+            auth,
+            syncFileStore,
+            StandardTestDispatcher(testScheduler),
+        )
+        return Fixture(github, packages, updater, auth, syncFileStore, repository, viewModel)
     }
 
     /** uiState uses WhileSubscribed, so a collector keeps the state hot for the length of the test. */
@@ -120,6 +129,22 @@ class UpdatesViewModelTest {
         val tile = f.viewModel.uiState.value.apps.single()
         assertEquals("Not installed", tile.version)
         assertEquals("No release with an APK was found", tile.error)
+    }
+
+    @Test
+    fun startupSyncsTheSelectedFileAndChecksTheApps() = withMain {
+        val f = fixture()
+        f.syncFileStore.uri = "content://test/apps.json"
+        f.syncFileStore.content = """[{"repo":"owner/fromfile","name":"From File"}]"""
+        f.github.repos["owner/fromfile"] = RepoInfo("owner/fromfile", "From File")
+        f.github.releasesByRepo["owner/fromfile"] = listOf(release(1, "v1", asset("app.apk", 11)))
+
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        assertTrue(f.repository.apps.value.any { it.repo == "owner/fromfile" })
+        assertTrue(f.syncFileStore.writes >= 1)
+        assertFalse(f.viewModel.uiState.value.isSyncing)
     }
 
     @Test

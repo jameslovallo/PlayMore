@@ -12,6 +12,7 @@ import com.jameslovallo.updates.data.ActiveBuild
 import com.jameslovallo.updates.data.GitHubAuth
 import com.jameslovallo.updates.data.RepoInput
 import com.jameslovallo.updates.data.RepoSearchResult
+import com.jameslovallo.updates.data.SyncFileStore
 import com.jameslovallo.updates.data.TrackedApp
 import com.jameslovallo.updates.data.UpdateProgress
 import com.jameslovallo.updates.data.UpdateStage
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /** Loads a saved app icon. Kept as an interface so the ViewModel can be tested on the JVM. */
@@ -72,6 +74,7 @@ data class UpdatesUiState(
     val message: UiMessage? = null,
     val confirmRemove: String? = null,
     val hasGithubToken: Boolean = false,
+    val isSyncing: Boolean = false,
 )
 
 private data class SearchState(
@@ -88,6 +91,7 @@ class UpdatesViewModel(
     private val repository: UpdatesRepository,
     private val iconLoader: IconLoader,
     private val auth: GitHubAuth,
+    private val syncFileStore: SyncFileStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -97,6 +101,8 @@ class UpdatesViewModel(
     private val icons = MutableStateFlow<Map<String, LoadedIcon>>(emptyMap())
     private val message = MutableStateFlow<UiMessage?>(null)
     private val confirmRemove = MutableStateFlow<String?>(null)
+    private val isSyncing = MutableStateFlow(false)
+    private val syncMutex = Mutex()
     private var nextMessageId = 0L
 
     private val trackedApps = combine(repository.apps, repository.activeBuilds) { apps, builds ->
@@ -129,8 +135,14 @@ class UpdatesViewModel(
         )
     }
 
-    val uiState: StateFlow<UpdatesUiState> = combine(coreState, message, confirmRemove, auth.hasToken) { state, msg, remove, hasToken ->
-        state.copy(message = msg, confirmRemove = remove, hasGithubToken = hasToken)
+    val uiState: StateFlow<UpdatesUiState> = combine(
+        coreState,
+        message,
+        confirmRemove,
+        auth.hasToken,
+        isSyncing,
+    ) { state, msg, remove, hasToken, syncing ->
+        state.copy(message = msg, confirmRemove = remove, hasGithubToken = hasToken, isSyncing = syncing)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UpdatesUiState())
 
     init {
@@ -146,7 +158,7 @@ class UpdatesViewModel(
                 .collectLatest { text -> runSearch(text) }
         }
         viewModelScope.launch {
-            repository.refreshAndCheck(allowSilentInstall = true)
+            syncAndCheck(announce = false)
         }
     }
 
@@ -220,12 +232,43 @@ class UpdatesViewModel(
         emitMessage(if (success) "Apps exported" else "Could not export apps")
     }
 
-    fun onSyncJson(text: String) {
-        viewModelScope.launch { repository.syncFromJson(text) }
+    /** Syncs with the saved JSON file and checks every app for updates. */
+    fun onPullRefresh() {
+        viewModelScope.launch { syncAndCheck(announce = true) }
     }
 
-    fun onSyncFileUnreadable() {
-        emitMessage("Could not read apps file")
+    /** Remembers a newly chosen SAF JSON file, then syncs with it and checks every app. */
+    fun onSyncFileSelected(uri: String) {
+        viewModelScope.launch {
+            syncFileStore.select(uri)
+            syncAndCheck(announce = true)
+        }
+    }
+
+    private suspend fun syncAndCheck(announce: Boolean) {
+        if (!syncMutex.tryLock()) return
+        isSyncing.value = true
+        try {
+            val hasFile = syncFileStore.selectedUri() != null
+            var readOk = false
+            if (hasFile) {
+                val text = syncFileStore.readSelected()
+                if (text == null) {
+                    if (announce) emitMessage("Could not read apps file")
+                } else {
+                    repository.syncFromJson(text, checkNewApps = false, announce = announce)
+                    readOk = true
+                }
+            }
+            repository.refreshAndCheck(allowSilentInstall = true)
+            if (readOk) {
+                val written = syncFileStore.writeSelected(repository.exportJson())
+                if (!written && announce) emitMessage("Could not write apps file")
+            }
+        } finally {
+            isSyncing.value = false
+            syncMutex.unlock()
+        }
     }
 
     private fun emitMessage(text: String) {
@@ -302,8 +345,12 @@ class UpdatesViewModel(
     companion object {
         private const val DEBOUNCE_MS = 400L
 
-        fun factory(repository: UpdatesRepository, auth: GitHubAuth): ViewModelProvider.Factory = viewModelFactory {
-            initializer { UpdatesViewModel(repository, FileIconLoader(), auth) }
+        fun factory(
+            repository: UpdatesRepository,
+            auth: GitHubAuth,
+            syncFileStore: SyncFileStore,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { UpdatesViewModel(repository, FileIconLoader(), auth, syncFileStore) }
         }
     }
 }
