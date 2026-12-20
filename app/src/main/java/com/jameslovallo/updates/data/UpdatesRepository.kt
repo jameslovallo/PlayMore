@@ -281,11 +281,14 @@ class UpdatesRepository(
             val fresh = incoming
                 .filter { known.add(it.repo.lowercase()) }
                 .map { app ->
-                    // Keep the package name so the local package manager can report the installed version.
-                    TrackedApp(
-                        repo = app.repo,
-                        name = app.name.ifBlank { app.repo.substringAfter('/') },
-                        packageName = app.packageName,
+                    // Ignore install keys, versions and other state from the file. Only the package
+                    // name is kept, so the local package manager gives the real installed version.
+                    reconcile(
+                        TrackedApp(
+                            repo = app.repo,
+                            name = app.name.ifBlank { app.repo.substringAfter('/') },
+                            packageName = app.packageName,
+                        ),
                     )
                 }
             if (fresh.isNotEmpty()) commitApps { it + fresh }

@@ -2,6 +2,8 @@ package com.jameslovallo.updates.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -28,6 +31,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -56,11 +60,9 @@ fun AppTile(
         tile.stage == UpdateStage.CHECKING ||
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING
-    val checkingOnly = tile.stage == UpdateStage.CHECKING && !tile.updateAvailable && !tile.buildInProgress
     val confirming = tile.stage == UpdateStage.AWAITING_CONFIRMATION
-    // A not-installed app is a fresh install, not an upgrade, so it gets no version arrow.
-    val installingFresh = !tile.installed && tile.stage == null && tile.error == null
-    val showArrow = !checkingOnly && !installingFresh && (actionRunning || confirming || tile.updateAvailable)
+    // Only an installed app can upgrade, so only it gets the version arrow. Progress replaces the arrow.
+    val showArrow = tile.installed && !actionRunning && (confirming || tile.updateAvailable)
     val upToDate = tile.stage == null && tile.error == null && !tile.updateAvailable && tile.installed
     Surface(
         modifier = modifier
@@ -119,15 +121,19 @@ fun AppTile(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = tile.version,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (tile.installed) {
+                    Text(
+                        text = tile.version,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 if (showArrow) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -135,12 +141,14 @@ fun AppTile(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
+                    Spacer(Modifier.width(6.dp))
                 }
                 when {
                     actionRunning -> ActionProgress(
                         startedAtMillis = tile.buildStartedAtMillis,
                         previousDurationMillis = tile.previousBuildDurationMillis,
                         building = tile.buildInProgress,
+                        downloading = tile.stage == UpdateStage.DOWNLOADING,
                     )
 
                     confirming -> Text(
@@ -150,12 +158,7 @@ fun AppTile(
                         maxLines = 1,
                     )
 
-                    tile.updateAvailable && !tile.installed -> Text(
-                        text = "Install",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
+                    !tile.installed && tile.updateAvailable -> InstallButton(onClick = onClick)
 
                     tile.updateAvailable && tile.nextVersion != null -> Text(
                         text = tile.nextVersion,
@@ -191,7 +194,12 @@ internal fun actionProgressFraction(nowMillis: Long, startedAtMillis: Long?, pre
 }
 
 @Composable
-private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?, building: Boolean) {
+private fun ActionProgress(
+    startedAtMillis: Long?,
+    previousDurationMillis: Long?,
+    building: Boolean,
+    downloading: Boolean,
+) {
     val progress by produceState<Float?>(
         initialValue = actionProgressFraction(System.currentTimeMillis(), startedAtMillis, previousDurationMillis),
         key1 = startedAtMillis,
@@ -209,34 +217,58 @@ private fun ActionProgress(startedAtMillis: Long?, previousDurationMillis: Long?
         }
     }
     val fraction = progress
-    Row(
-        modifier = Modifier.semantics { contentDescription = if (building) "Building" else "Action running" },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val label = when {
+        building -> "Building"
+        downloading -> "Downloading"
+        else -> "Action running"
+    }
+    Box(
+        modifier = Modifier.size(18.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-            if (fraction == null) {
-                CircularProgressIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                CircularProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.fillMaxSize(),
-                    strokeWidth = 2.dp,
-                )
-            }
+        if (fraction == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.fillMaxSize(),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            CircularProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxSize(),
+                strokeWidth = 2.dp,
+            )
         }
-        if (building) {
-            Text(
-                text = "Building",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
+        when {
+            building -> Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(9.dp),
+            )
+
+            downloading -> Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(9.dp).rotate(90f),
             )
         }
     }
+}
+
+@Composable
+private fun InstallButton(onClick: () -> Unit) {
+    Text(
+        text = "Install",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onPrimary,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.primary)
+            .clickable(onClickLabel = "Install app", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -298,7 +330,7 @@ internal fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 160)
+@Preview(showBackground = true, widthDp = 480, heightDp = 160)
 @Composable
 private fun AppTilePreview() {
     UpdatesTheme {
@@ -324,6 +356,19 @@ private fun AppTilePreview() {
                     buildInProgress = true,
                     buildStartedAtMillis = 0L,
                     previousBuildDurationMillis = 1000L,
+                ),
+                onClick = {},
+                onLongClick = {},
+                modifier = Modifier.weight(1f),
+            )
+            AppTile(
+                tile = AppTileUi(
+                    repo = "owner/fresh",
+                    name = "Fresh App",
+                    version = "Not installed",
+                    nextVersion = "1.0.0",
+                    installed = false,
+                    updateAvailable = true,
                 ),
                 onClick = {},
                 onLongClick = {},

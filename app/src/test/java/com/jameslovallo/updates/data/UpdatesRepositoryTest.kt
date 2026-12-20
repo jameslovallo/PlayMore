@@ -318,6 +318,68 @@ class UpdatesRepositoryTest {
     }
 
     @Test
+    fun syncFromJsonIgnoresFileInstallStateAndUsesLocalPackageManager() = runTest {
+        val f = fixture()
+        f.packages.installed["com.example.installed"] = InstalledInfo("com.example.installed", "3.2.0", 32, "arm64-v8a")
+        val text = """[
+            {"repo":"owner/installed","name":"Installed","packageName":"com.example.installed",
+             "versionName":"9.9.9","versionCode":999,"installedKey":"77:77",
+             "latestKey":"88:88","latestTag":"v9.9.9","updateAvailable":true},
+            {"repo":"owner/missing","name":"Missing","packageName":"com.example.missing",
+             "versionName":"8.8.8","versionCode":888,"installedKey":"55:55","updateAvailable":true}
+        ]""".trimIndent()
+
+        f.repository.syncFromJson(text, checkNewApps = false, announce = false)
+        advanceUntilIdle()
+
+        val installed = f.repository.apps.value.first { it.repo == "owner/installed" }
+        assertEquals("3.2.0", installed.versionName)
+        assertEquals(32L, installed.versionCode)
+        assertNull(installed.installedKey)
+        assertNull(installed.latestKey)
+        assertNull(installed.latestTag)
+        assertFalse(installed.updateAvailable)
+
+        val missing = f.repository.apps.value.first { it.repo == "owner/missing" }
+        assertNull(missing.versionName)
+        assertNull(missing.versionCode)
+        assertNull(missing.installedKey)
+        assertFalse(missing.updateAvailable)
+    }
+
+    @Test
+    fun syncFromJsonChecksReleasesWithoutTrustingFileInstallState() = runTest {
+        val f = fixture()
+        f.packages.installed["com.example.installed"] = InstalledInfo("com.example.installed", "3.2.0", 32, "arm64-v8a")
+        f.github.releasesByRepo["owner/installed"] = listOf(release(5, "v4.0", asset("app.apk", 51)))
+        f.github.releasesByRepo["owner/missing"] = listOf(release(6, "v1.0", asset("app.apk", 61)))
+        val text = """[
+            {"repo":"owner/installed","name":"Installed","packageName":"com.example.installed",
+             "versionName":"1.0.0","versionCode":10,"installedKey":"5:51"},
+            {"repo":"owner/missing","name":"Missing","packageName":"com.example.missing",
+             "versionName":"1.0.0","versionCode":10,"installedKey":"6:61"}
+        ]""".trimIndent()
+
+        f.repository.syncFromJson(text, checkNewApps = true, announce = false)
+        advanceUntilIdle()
+
+        val installed = f.repository.apps.value.first { it.repo == "owner/installed" }
+        assertEquals("3.2.0", installed.versionName)
+        assertEquals(32L, installed.versionCode)
+        assertNull(installed.installedKey)
+        assertEquals("v4.0", installed.latestTag)
+        assertTrue(installed.updateAvailable)
+
+        val missing = f.repository.apps.value.first { it.repo == "owner/missing" }
+        assertNull(missing.versionName)
+        assertNull(missing.versionCode)
+        assertNull(missing.installedKey)
+        assertEquals("v1.0", missing.latestTag)
+        assertTrue(missing.updateAvailable)
+        assertTrue(f.updater.calls.isEmpty())
+    }
+
+    @Test
     fun upToDateAppIsReportedWithoutCallingTheUpdater() = runTest {
         val f = fixture(
             listOf(

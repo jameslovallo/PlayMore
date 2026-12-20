@@ -359,7 +359,8 @@ private fun AppsGrid(
     onAppLongPress: (String) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 132.dp),
+        // 260dp gives 2 columns at 768dp wide and 3 columns at 1024dp wide, with 16dp padding and 12dp gaps.
+        columns = GridCells.Adaptive(minSize = 260.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

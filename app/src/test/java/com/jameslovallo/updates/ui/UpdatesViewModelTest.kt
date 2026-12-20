@@ -135,7 +135,8 @@ class UpdatesViewModelTest {
     fun startupSyncsTheSelectedFileAndChecksTheApps() = withMain {
         val f = fixture()
         f.syncFileStore.uri = "content://test/apps.json"
-        f.syncFileStore.content = """[{"repo":"owner/fromfile","name":"From File"}]"""
+        f.syncFileStore.content = """[{"repo":"owner/fromfile","name":"From File","packageName":"com.example.fromfile","versionName":"0.1","versionCode":1,"installedKey":"1:9"}]"""
+        f.packages.installed["com.example.fromfile"] = InstalledInfo("com.example.fromfile", "1.2.3", 12, "arm64-v8a")
         f.github.repos["owner/fromfile"] = RepoInfo("owner/fromfile", "From File")
         f.github.releasesByRepo["owner/fromfile"] = listOf(release(1, "v1", asset("app.apk", 11)))
 
@@ -145,6 +146,10 @@ class UpdatesViewModelTest {
         assertTrue(f.repository.apps.value.any { it.repo == "owner/fromfile" })
         assertTrue(f.syncFileStore.writes >= 1)
         assertFalse(f.viewModel.uiState.value.isSyncing)
+        val tile = f.viewModel.uiState.value.apps.single { it.repo == "owner/fromfile" }
+        assertEquals("1.2.3", tile.version)
+        assertTrue(tile.installed)
+        assertEquals("1", tile.nextVersion)
     }
 
     @Test
