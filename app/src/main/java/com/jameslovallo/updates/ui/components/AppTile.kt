@@ -1,5 +1,11 @@
 package com.jameslovallo.updates.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -150,6 +156,7 @@ fun AppTile(
                         previousDurationMillis = tile.previousBuildDurationMillis,
                         building = tile.buildInProgress,
                         downloading = tile.stage == UpdateStage.DOWNLOADING,
+                        installing = tile.stage == UpdateStage.INSTALLING,
                     )
 
                     !tile.installed -> InstallButton(onClick = onClick)
@@ -186,6 +193,7 @@ private fun ActionProgress(
     previousDurationMillis: Long?,
     building: Boolean,
     downloading: Boolean,
+    installing: Boolean,
 ) {
     val progress by produceState<Float?>(
         initialValue = actionProgressFraction(System.currentTimeMillis(), startedAtMillis, previousDurationMillis),
@@ -205,6 +213,7 @@ private fun ActionProgress(
     }
     val fraction = progress
     val label = when {
+        installing -> "Installing"
         building -> "Building"
         downloading -> "Downloading"
         else -> "Action running"
@@ -225,19 +234,30 @@ private fun ActionProgress(
                 strokeWidth = 2.5.dp,
             )
         }
-        when {
-            building -> Icon(
+        if (installing) {
+            // The gear spins while the installer works, so install progress reads as active.
+            val spin by rememberInfiniteTransition(label = "installSpin").animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "installSpinAngle",
+            )
+            Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(14.dp).rotate(spin),
             )
-
-            downloading -> Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+        } else {
+            // GitHub work (checking, building, downloading, waiting on the system installer) shows the GitHub logo.
+            Icon(
+                painter = painterResource(R.drawable.ic_github),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp).rotate(90f),
+                modifier = Modifier.size(14.dp),
             )
         }
     }
