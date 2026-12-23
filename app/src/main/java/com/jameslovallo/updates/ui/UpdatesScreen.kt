@@ -250,6 +250,14 @@ fun UpdatesScreen(
                 else -> AppsGrid(
                     apps = state.apps,
                     onAppClick = onAppClick,
+                    onAppIconClick = { app ->
+                        val pkg = app.packageName
+                        val intent = pkg?.let { context.packageManager.getLaunchIntentForPackage(it) }
+                        val opened = intent != null && runCatching { context.startActivity(intent) }.isSuccess
+                        if (!opened) {
+                            scope.launch { snackbarHostState.showSnackbar("Could not open ${app.name}") }
+                        }
+                    },
                     onAppLongPress = onAppLongPress,
                 )
             }
@@ -382,6 +390,7 @@ private fun UpdatesTopBar(
 private fun AppsGrid(
     apps: List<AppTileUi>,
     onAppClick: (String) -> Unit,
+    onAppIconClick: (AppTileUi) -> Unit,
     onAppLongPress: (String) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
@@ -402,6 +411,7 @@ private fun AppsGrid(
             AppTile(
                 tile = app,
                 onClick = { onAppClick(app.repo) },
+                onIconClick = { onAppIconClick(app) },
                 onLongClick = { onAppLongPress(app.repo) },
             )
         }

@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 fun AppTile(
     tile: AppTileUi,
     onClick: () -> Unit,
+    onIconClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,7 +97,7 @@ fun AppTile(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppIcon(tile)
+                AppIcon(tile, onClick = if (tile.installed) onIconClick else null)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -279,9 +280,17 @@ private fun InstallButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppIcon(tile: AppTileUi) {
+private fun AppIcon(tile: AppTileUi, onClick: (() -> Unit)?) {
     val iconShape = MaterialTheme.shapes.medium
-    Box(modifier = Modifier.size(48.dp).clip(iconShape), contentAlignment = Alignment.Center) {
+    val clickModifier = if (onClick != null) {
+        Modifier.clip(iconShape).clickable(onClickLabel = "Open app", onClick = onClick)
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = Modifier.size(48.dp).then(clickModifier),
+        contentAlignment = Alignment.Center,
+    ) {
         val icon = tile.icon
         if (icon != null) {
             Image(
@@ -352,6 +361,7 @@ private fun AppTilePreview() {
                     updateAvailable = true,
                 ),
                 onClick = {},
+                onIconClick = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )
@@ -365,6 +375,7 @@ private fun AppTilePreview() {
                     previousBuildDurationMillis = 1000L,
                 ),
                 onClick = {},
+                onIconClick = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )
@@ -378,6 +389,7 @@ private fun AppTilePreview() {
                     updateAvailable = true,
                 ),
                 onClick = {},
+                onIconClick = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )

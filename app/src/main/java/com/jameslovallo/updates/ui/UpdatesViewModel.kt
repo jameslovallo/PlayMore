@@ -51,6 +51,7 @@ data class UiMessage(val id: Long, val text: String)
 data class AppTileUi(
     val repo: String,
     val name: String,
+    val packageName: String? = null,
     val version: String,
     val author: String = repo.substringBefore('/'),
     val nextVersion: String? = null,
@@ -340,6 +341,7 @@ class UpdatesViewModel(
         return AppTileUi(
             repo = repo,
             name = name,
+            packageName = pendingPackageName ?: packageName,
             version = currentVersion.orEmpty(),
             author = repo.substringBefore('/'),
             nextVersion = latestVersion?.takeIf { !sameVersion },
