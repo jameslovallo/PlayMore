@@ -65,6 +65,7 @@ data class AppTileUi(
     val error: String? = null,
     val actionUrl: String? = null,
     val buildInProgress: Boolean = false,
+    val buildFailed: Boolean = false,
     val buildStartedAtMillis: Long? = null,
     val previousBuildDurationMillis: Long? = null,
 )
@@ -112,8 +113,15 @@ class UpdatesViewModel(
     private val syncMutex = Mutex()
     private var nextMessageId = 0L
 
-    private val trackedApps = combine(repository.apps, repository.activeBuilds) { apps, builds ->
-        apps.map { app -> app to builds[app.repo.lowercase()] }
+    private val trackedApps = combine(
+        repository.apps,
+        repository.activeBuilds,
+        repository.failedBuilds,
+    ) { apps, builds, failed ->
+        apps.map { app ->
+            val key = app.repo.lowercase()
+            Triple(app, builds[key], failed[key])
+        }
     }
 
     private val coreState = combine(
@@ -125,8 +133,8 @@ class UpdatesViewModel(
     ) { apps, progress, icons, isSearching, search ->
         val searchQuery = if (isSearching) search.query else ""
         UpdatesUiState(
-            apps = apps.map { (app, activeBuild) ->
-                app.toTile(progress[app.repo], icons[app.repo]?.bitmap, activeBuild)
+            apps = apps.map { (app, activeBuild, failedBuild) ->
+                app.toTile(progress[app.repo], icons[app.repo]?.bitmap, activeBuild, failedBuild)
             }.sortedWith(
                 compareBy(
                     { it.repo.substringBefore('/').lowercase() },
@@ -364,6 +372,7 @@ class UpdatesViewModel(
         progress: UpdateProgress?,
         icon: ImageBitmap?,
         activeBuild: ActiveBuild?,
+        failedBuild: ActiveBuild?,
     ): AppTileUi {
         val currentVersion = versionName?.trim()?.takeIf { it.isNotBlank() }
         val latestVersion = latestTag?.removePrefix("v")?.trim()?.takeIf { it.isNotBlank() }
@@ -382,8 +391,9 @@ class UpdatesViewModel(
             updateAvailable = updateAvailable && !sameVersion,
             stage = progress?.stage,
             error = progress?.error,
-            actionUrl = activeBuild?.runUrl,
+            actionUrl = activeBuild?.runUrl ?: failedBuild?.runUrl,
             buildInProgress = activeBuild != null,
+            buildFailed = activeBuild == null && failedBuild != null,
             buildStartedAtMillis = activeBuild?.startedAtMillis,
             previousBuildDurationMillis = activeBuild?.previousDurationMillis,
         )

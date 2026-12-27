@@ -398,6 +398,26 @@ class UpdatesViewModelTest {
     }
 
     @Test
+    fun failedActionShowsOnTileWithRunLink() = withMain {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 11)))
+        collectState(f.viewModel)
+        advanceUntilIdle()
+
+        f.github.activeBuilds["owner/app"] = ActiveBuild(
+            failed = true,
+            runUrl = "https://github.com/owner/app/actions/runs/9",
+        )
+        f.viewModel.onResume()
+        advanceUntilIdle()
+
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertFalse(tile.buildInProgress)
+        assertTrue(tile.buildFailed)
+        assertEquals("https://github.com/owner/app/actions/runs/9", tile.actionUrl)
+    }
+
+    @Test
     fun finishedActionShowsUpdateAfterPolling() = withMain {
         val f = fixture(
             initial = listOf(

@@ -1,6 +1,7 @@
 package com.jameslovallo.updates.notify
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -65,7 +66,7 @@ class SystemNotifier(context: Context) : UpdateNotifier {
                 actionIntent(NotificationActionReceiver.ACTION_DISMISS_UPDATE, app.repo, id * SLOTS + 2),
             )
         largeIcon(app)?.let { builder.setLargeIcon(it) }
-        runCatching { manager.notify(id, builder.build()) }
+        post(id, builder.build())
     }
 
     override fun notifyBuild(app: TrackedApp, build: ActiveBuild) {
@@ -94,7 +95,7 @@ class SystemNotifier(context: Context) : UpdateNotifier {
                 actionIntent(NotificationActionReceiver.ACTION_DISMISS_BUILD, app.repo, id * SLOTS + 2),
             )
         largeIcon(app)?.let { builder.setLargeIcon(it) }
-        runCatching { manager.notify(id, builder.build()) }
+        post(id, builder.build())
     }
 
     override fun cancelUpdate(repo: String) {
@@ -126,6 +127,14 @@ class SystemNotifier(context: Context) : UpdateNotifier {
 
     private fun largeIcon(app: TrackedApp): Bitmap? =
         app.iconFile?.let { path -> runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+
+    private fun post(id: Int, notification: Notification) {
+        try {
+            manager.notify(id, notification)
+        } catch (_: SecurityException) {
+            // The user has not granted notification permission.
+        }
+    }
 
     private fun canNotify(): Boolean {
         if (!manager.areNotificationsEnabled()) return false

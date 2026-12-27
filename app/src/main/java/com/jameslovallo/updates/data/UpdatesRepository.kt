@@ -61,6 +61,9 @@ class UpdatesRepository(
     private val _activeBuilds = MutableStateFlow<Map<String, ActiveBuild>>(emptyMap())
     val activeBuilds: StateFlow<Map<String, ActiveBuild>> = _activeBuilds.asStateFlow()
 
+    private val _failedBuilds = MutableStateFlow<Map<String, ActiveBuild>>(emptyMap())
+    val failedBuilds: StateFlow<Map<String, ActiveBuild>> = _failedBuilds.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -108,17 +111,23 @@ class UpdatesRepository(
         val apps = _apps.value
         if (apps.isEmpty()) {
             _activeBuilds.value = emptyMap()
+            _failedBuilds.value = emptyMap()
             return@withContext
         }
         val current = apps.map { it.repo.lowercase() }.toSet()
         val previous = _activeBuilds.value
-        val checked = fetchActiveBuilds(apps.map { it.repo }, previous)
-        val next = checked.mapNotNull { (repo, active) ->
-            if (repo in current) active?.let { repo to it } else null
+        val previousFailed = _failedBuilds.value
+        val checked = fetchBuildStates(apps.map { it.repo }, previous, previousFailed)
+        val next = checked.mapNotNull { (repo, state) ->
+            if (repo in current && state != null && !state.failed) repo to state else null
+        }.toMap()
+        val nextFailed = checked.mapNotNull { (repo, state) ->
+            if (repo in current && state != null && state.failed) repo to state else null
         }.toMap()
         val started = next.keys.filter { it !in previous.keys }
         val finished = previous.keys.filter { it in current && it !in next.keys }
         _activeBuilds.value = next
+        _failedBuilds.value = nextFailed
         notifyBuildChanges(started, next, finished)
         refreshReleasesFor(finished)
     }
@@ -129,21 +138,37 @@ class UpdatesRepository(
         if (previous.isEmpty()) return@withContext
         val current = _apps.value.map { it.repo.lowercase() }.toSet()
         val running = previous.keys.filter { it in current }
-        val checked = fetchActiveBuilds(running, previous)
+        val previousFailed = _failedBuilds.value
+        val checked = fetchBuildStates(running, previous, previousFailed)
         val next = previous.toMutableMap()
+        val nextFailed = previousFailed.toMutableMap()
         val finished = mutableListOf<String>()
         for (repo in running) {
-            val active = checked[repo]
-            if (active == null) {
-                next.remove(repo)
-                finished += repo
-            } else {
-                next[repo] = active
+            val state = checked[repo]
+            when {
+                state == null -> {
+                    next.remove(repo)
+                    nextFailed.remove(repo)
+                    finished += repo
+                }
+
+                state.failed -> {
+                    next.remove(repo)
+                    nextFailed[repo] = state
+                    finished += repo
+                }
+
+                else -> {
+                    next[repo] = state
+                    nextFailed.remove(repo)
+                }
             }
         }
         next.keys.retainAll(current)
+        nextFailed.keys.retainAll(current)
         val snapshot = next.toMap()
         _activeBuilds.value = snapshot
+        _failedBuilds.value = nextFailed.toMap()
         val started = snapshot.keys.filter { it !in previous.keys }
         notifyBuildChanges(started, snapshot, finished)
         refreshReleasesFor(finished)
@@ -165,23 +190,24 @@ class UpdatesRepository(
         }
     }
 
-    private suspend fun fetchActiveBuilds(
+    private suspend fun fetchBuildStates(
         repos: List<String>,
-        previous: Map<String, ActiveBuild>,
+        previousActive: Map<String, ActiveBuild>,
+        previousFailed: Map<String, ActiveBuild>,
     ): Map<String, ActiveBuild?> {
         val gate = Semaphore(BUILD_CHECK_CONCURRENCY)
         return coroutineScope {
             repos.map { repo ->
                 async {
                     gate.withPermit {
-                        val active = try {
+                        val state = try {
                             github.activeBuild(repo)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            previous[repo.lowercase()]
+                            previousActive[repo.lowercase()] ?: previousFailed[repo.lowercase()]
                         }
-                        repo.lowercase() to active
+                        repo.lowercase() to state
                     }
                 }
             }.awaitAll().toMap()
@@ -418,6 +444,7 @@ class UpdatesRepository(
         commitApps { list -> list.filterNot { it.repo == app.repo } }
         clearProgress(app.repo)
         _activeBuilds.update { it - app.repo.lowercase() }
+        _failedBuilds.update { it - app.repo.lowercase() }
         notifier.cancelUpdate(app.repo)
         notifier.cancelBuild(app.repo)
         _events.tryEmit("Removed ${app.name}")

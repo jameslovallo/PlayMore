@@ -57,7 +57,7 @@ fun AppTile(
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING ||
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
-    val actionFailed = !actionRunning && tile.error != null
+    val actionFailed = !actionRunning && (tile.error != null || tile.buildFailed)
     val buttonLabel = when {
         actionRunning -> "Action running"
         actionFailed -> "Action failed"
@@ -105,11 +105,11 @@ fun AppTile(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (tile.error != null) {
+                if (tile.error != null || tile.buildFailed) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Rounded.Warning,
-                        contentDescription = "Error: ${tile.error}",
+                        contentDescription = tile.error?.let { "Error: $it" } ?: "Action failed",
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(16.dp),
                     )

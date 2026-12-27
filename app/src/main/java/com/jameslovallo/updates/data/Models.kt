@@ -13,11 +13,15 @@ data class UpdateProgress(
     val error: String? = null,
 )
 
-/** A running GitHub Actions workflow run and the duration of the previous finished run. */
+/**
+ * A GitHub Actions workflow run. With [failed] false it is running now, with [failed] true the latest finished
+ * run failed. [previousDurationMillis] is the duration of the previous finished run.
+ */
 data class ActiveBuild(
     val startedAtMillis: Long? = null,
     val previousDurationMillis: Long? = null,
     val runUrl: String? = null,
+    val failed: Boolean = false,
 )
 
 /**

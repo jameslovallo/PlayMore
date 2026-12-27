@@ -139,6 +139,23 @@ class GitHubClientTest {
     }
 
     @Test
+    fun reportsFailedLatestWorkflowRun() = runTest {
+        val http = FakeHttp()
+        http.responses += HttpResponse(
+            200,
+            """{"total_count":2,"workflow_runs":[
+                {"id":5,"status":"completed","conclusion":"failure","html_url":"https://github.com/owner/app/actions/runs/5","created_at":"2026-01-01T10:00:00Z","updated_at":"2026-01-01T10:01:00Z"},
+                {"id":4,"status":"completed","conclusion":"success","html_url":"https://github.com/owner/app/actions/runs/4","created_at":"2026-01-01T09:00:00Z","updated_at":"2026-01-01T09:01:00Z"}
+            ]}""",
+        )
+        val client = GitHubClient(http)
+
+        val state = client.activeBuild("owner/app")
+        assertEquals(true, state?.failed)
+        assertEquals("https://github.com/owner/app/actions/runs/5", state?.runUrl)
+    }
+
+    @Test
     fun reportsRateLimitAndHttpErrorsWithReadableMessages() = runTest {
         val http = FakeHttp()
         http.responses += HttpResponse(403, "{}", mapOf("x-ratelimit-remaining" to "0"))

@@ -615,6 +615,30 @@ class UpdatesRepositoryTest {
     }
 
     @Test
+    fun failedBuildIsRememberedAndClearsRunningNotification() = runTest {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        val runUrl = "https://github.com/owner/app/actions/runs/1"
+        f.github.activeBuilds["owner/app"] = ActiveBuild(startedAtMillis = 5_000L, runUrl = runUrl)
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertEquals(setOf("owner/app"), f.repository.activeBuilds.value.keys)
+        assertTrue(f.repository.failedBuilds.value.isEmpty())
+
+        f.github.activeBuilds["owner/app"] = ActiveBuild(failed = true, runUrl = runUrl)
+        f.repository.refreshRunningBuilds()
+        advanceUntilIdle()
+        assertTrue(f.repository.activeBuilds.value.isEmpty())
+        assertEquals(runUrl, f.repository.failedBuilds.value["owner/app"]?.runUrl)
+        assertTrue(f.notifier.cancelledBuilds.contains("owner/app"))
+
+        // A later check with no failed run clears the failure.
+        f.github.activeBuilds.clear()
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertTrue(f.repository.failedBuilds.value.isEmpty())
+    }
+
+    @Test
     fun notifiesAboutNewUpdateAndCancelsItWhenInstalled() = runTest {
         val f = fixture(
             listOf(

@@ -87,7 +87,15 @@ class GitHubClient(
         val parsed = (0 until runs.length()).mapNotNull { index ->
             runs.optJSONObject(index)?.let { parseWorkflowRun(it) }
         }
-        val current = parsed.firstOrNull { it.status == "in_progress" } ?: return null
+        val current = parsed.firstOrNull { it.status == "in_progress" }
+        if (current == null) {
+            // No run is active. Report a failed latest run so the card can show that the action failed.
+            val latest = parsed.firstOrNull { it.status == "completed" }
+            if (latest != null && latest.conclusion in FAILED_CONCLUSIONS) {
+                return ActiveBuild(failed = true, runUrl = latest.htmlUrl)
+            }
+            return null
+        }
         val previous = parsed.firstOrNull { run ->
             run !== current && run.status == "completed" &&
                 (current.workflowId == null || run.workflowId == null || run.workflowId == current.workflowId)
@@ -107,6 +115,7 @@ class GitHubClient(
 
     private data class WorkflowRun(
         val status: String,
+        val conclusion: String?,
         val workflowId: Long?,
         val createdAt: Long?,
         val startedAt: Long?,
@@ -118,6 +127,7 @@ class GitHubClient(
         val status = o.stringOrNull("status") ?: return null
         return WorkflowRun(
             status = status,
+            conclusion = o.stringOrNull("conclusion"),
             workflowId = if (o.has("workflow_id")) o.optLong("workflow_id") else null,
             createdAt = parseIsoTime(o.stringOrNull("created_at")),
             startedAt = parseIsoTime(o.stringOrNull("run_started_at")),
@@ -154,6 +164,7 @@ class GitHubClient(
     companion object {
         const val BASE_URL = "https://api.github.com"
         const val USER_AGENT = "Updates-App"
+        private val FAILED_CONCLUSIONS = setOf("failure", "timed_out", "startup_failure")
 
         internal fun parseRelease(o: JSONObject): ReleaseInfo? {
             val id = o.optLong("id", -1L)
