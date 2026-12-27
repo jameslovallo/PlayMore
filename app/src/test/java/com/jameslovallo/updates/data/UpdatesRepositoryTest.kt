@@ -2,6 +2,7 @@ package com.jameslovallo.updates.data
 
 import android.content.pm.PackageInstaller
 import com.jameslovallo.updates.FakeGitHub
+import com.jameslovallo.updates.FakeNotifier
 import com.jameslovallo.updates.FakePackages
 import com.jameslovallo.updates.FakeUpdater
 import com.jameslovallo.updates.asset
@@ -36,6 +37,7 @@ class UpdatesRepositoryTest {
         val github: FakeGitHub,
         val packages: FakePackages,
         val updater: FakeUpdater,
+        val notifier: FakeNotifier,
         val storeFile: File,
         val repository: UpdatesRepository,
     )
@@ -47,8 +49,9 @@ class UpdatesRepositoryTest {
         val github = FakeGitHub()
         val packages = FakePackages()
         val updater = FakeUpdater()
-        val repository = UpdatesRepository(store, github, updater, packages, StandardTestDispatcher(testScheduler))
-        return Fixture(github, packages, updater, storeFile, repository)
+        val notifier = FakeNotifier()
+        val repository = UpdatesRepository(store, github, updater, packages, StandardTestDispatcher(testScheduler), notifier)
+        return Fixture(github, packages, updater, notifier, storeFile, repository)
     }
 
     /** Subscribes before any action so replayed-free SharedFlow events are captured. */
@@ -609,6 +612,72 @@ class UpdatesRepositoryTest {
         assertTrue(app.updateAvailable)
         assertEquals("v2", app.latestTag)
         assertFalse(f.repository.progress.value.containsKey("owner/app"))
+    }
+
+    @Test
+    fun notifiesAboutNewUpdateAndCancelsItWhenInstalled() = runTest {
+        val f = fixture(
+            listOf(
+                TrackedApp(
+                    repo = "owner/app",
+                    name = "App",
+                    packageName = "com.example.app",
+                    versionName = "1.0",
+                    installedKey = "1:10",
+                    versionCode = 10,
+                ),
+            ),
+        )
+        f.packages.installed["com.example.app"] = InstalledInfo("com.example.app", "1.0", 10, "arm64-v8a")
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 10)))
+
+        f.repository.refreshAndCheck(allowSilentInstall = false)
+        advanceUntilIdle()
+        assertTrue(f.notifier.updates.isEmpty())
+
+        f.github.releasesByRepo["owner/app"] = listOf(release(2, "v2", asset("app.apk", 11)))
+        f.repository.refreshAndCheck(allowSilentInstall = false)
+        advanceUntilIdle()
+        assertEquals(listOf("owner/app"), f.notifier.updates.map { it.repo })
+        assertEquals("v2", f.notifier.updates.single().latestTag)
+
+        // Checking again without a new release does not announce it twice.
+        f.repository.refreshAndCheck(allowSilentInstall = false)
+        advanceUntilIdle()
+        assertEquals(1, f.notifier.updates.size)
+
+        f.updater.outcome = { _, key, _ ->
+            UpdateOutcome.Installed(InstallMeta(key, "com.example.app", "2.0", 20, "App", null))
+        }
+        f.repository.updateApp("owner/app")
+        advanceUntilIdle()
+        assertTrue(f.notifier.cancelledUpdates.contains("owner/app"))
+    }
+
+    @Test
+    fun notifiesAboutRunningBuildAndCancelsWhenItFinishes() = runTest {
+        val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
+        val active = ActiveBuild(
+            startedAtMillis = 5_000L,
+            previousDurationMillis = 2_000L,
+            runUrl = "https://github.com/owner/app/actions/runs/1",
+        )
+        f.github.activeBuilds["owner/app"] = active
+
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertEquals(listOf("owner/app"), f.notifier.builds.map { it.first.repo })
+        assertEquals(active, f.notifier.builds.single().second)
+
+        // A second check while the build still runs does not notify again.
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertEquals(1, f.notifier.builds.size)
+
+        f.github.activeBuilds.clear()
+        f.repository.refreshRunningBuilds()
+        advanceUntilIdle()
+        assertTrue(f.notifier.cancelledBuilds.contains("owner/app"))
     }
 
     @Test

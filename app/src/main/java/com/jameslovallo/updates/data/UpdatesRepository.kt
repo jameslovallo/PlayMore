@@ -47,6 +47,7 @@ class UpdatesRepository(
     private val updater: AppUpdater,
     private val packages: PackageInspector,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val notifier: UpdateNotifier = NoOpNotifier,
 ) {
     private val saveLock = Any()
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -65,9 +66,17 @@ class UpdatesRepository(
 
     // ---- Checks ----
 
+    /** True when updates can be installed in the background without a system installer dialog. */
+    fun canInstallSilently(): Boolean = updater.canInstallSilently()
+
     /** Reads installed versions and finishes any pending system install whose result broadcast was missed. */
     suspend fun refreshInstalled() = withContext(ioDispatcher) {
+        val before = _apps.value.associateBy { it.repo.lowercase() }
         commitApps { list -> list.map { reconcile(it) } }
+        for (app in _apps.value) {
+            val previous = before[app.repo.lowercase()] ?: continue
+            syncUpdateNotification(previous, app)
+        }
     }
 
     /** Foreground start: refresh installed state, then check every app. Silent installs happen only if Shizuku allows. */
@@ -107,8 +116,10 @@ class UpdatesRepository(
         val next = checked.mapNotNull { (repo, active) ->
             if (repo in current) active?.let { repo to it } else null
         }.toMap()
+        val started = next.keys.filter { it !in previous.keys }
         val finished = previous.keys.filter { it in current && it !in next.keys }
         _activeBuilds.value = next
+        notifyBuildChanges(started, next, finished)
         refreshReleasesFor(finished)
     }
 
@@ -131,8 +142,27 @@ class UpdatesRepository(
             }
         }
         next.keys.retainAll(current)
-        _activeBuilds.value = next
+        val snapshot = next.toMap()
+        _activeBuilds.value = snapshot
+        val started = snapshot.keys.filter { it !in previous.keys }
+        notifyBuildChanges(started, snapshot, finished)
         refreshReleasesFor(finished)
+    }
+
+    /** Posts build notifications for newly started actions and clears them when actions finish. */
+    private fun notifyBuildChanges(
+        started: List<String>,
+        active: Map<String, ActiveBuild>,
+        finished: List<String>,
+    ) {
+        for (repo in started) {
+            val app = findApp(repo) ?: continue
+            val build = active[repo] ?: continue
+            notifier.notifyBuild(app, build)
+        }
+        for (repo in finished) {
+            notifier.cancelBuild(findApp(repo)?.repo ?: repo)
+        }
     }
 
     private suspend fun fetchActiveBuilds(
@@ -170,13 +200,13 @@ class UpdatesRepository(
                 val picked = (safePick(app) as? PickResult.Ok)?.picked ?: continue
                 val current = findApp(app.repo) ?: continue
                 val available = current.installedKey == null || current.installedKey != picked.assetKey
-                commitApp(
-                    current.copy(
-                        latestKey = picked.assetKey,
-                        latestTag = picked.release.tagName,
-                        updateAvailable = available,
-                    ),
+                val marked = current.copy(
+                    latestKey = picked.assetKey,
+                    latestTag = picked.release.tagName,
+                    updateAvailable = available,
                 )
+                commitApp(marked)
+                syncUpdateNotification(current, marked)
             } finally {
                 lock.unlock()
             }
@@ -213,6 +243,7 @@ class UpdatesRepository(
                             updateAvailable = available,
                         )
                         commitApp(marked)
+                        syncUpdateNotification(app, marked)
                         if (available && allowSilentInstall && updater.canInstallSilently()) {
                             performUpdate(marked, picked, allowPermissionRequest = false)
                         } else {
@@ -233,11 +264,15 @@ class UpdatesRepository(
      * With Shizuku (permission requested when [allowPermissionRequest] is true) the install is silent;
      * otherwise the system installer asks the user to confirm.
      */
-    suspend fun updateApp(repo: String, allowPermissionRequest: Boolean = true): Boolean =
+    suspend fun updateApp(
+        repo: String,
+        allowPermissionRequest: Boolean = true,
+        waitForLock: Boolean = false,
+    ): Boolean =
         withContext(ioDispatcher) {
             val initial = findApp(repo) ?: return@withContext false
             val lock = lockFor(initial.repo)
-            if (!lock.tryLock()) return@withContext false
+            if (waitForLock) lock.lock() else if (!lock.tryLock()) return@withContext false
             try {
                 val app = refreshOne(initial.repo) ?: return@withContext false
                 if (_progress.value[app.repo]?.stage == UpdateStage.AWAITING_CONFIRMATION) {
@@ -265,6 +300,7 @@ class UpdatesRepository(
                         )
                         commitApp(marked)
                         if (!available) {
+                            syncUpdateNotification(app, marked)
                             clearProgress(marked.repo)
                             _events.tryEmit("${marked.name} is up to date")
                             return@withContext false
@@ -382,6 +418,8 @@ class UpdatesRepository(
         commitApps { list -> list.filterNot { it.repo == app.repo } }
         clearProgress(app.repo)
         _activeBuilds.update { it - app.repo.lowercase() }
+        notifier.cancelUpdate(app.repo)
+        notifier.cancelBuild(app.repo)
         _events.tryEmit("Removed ${app.name}")
     }
 
@@ -433,6 +471,7 @@ class UpdatesRepository(
                         clearPending(current)
                     }
                     commitApp(applied)
+                    syncUpdateNotification(current, applied)
                     clearProgress(applied.repo)
                     _events.tryEmit("${applied.name} updated")
                 }
@@ -475,12 +514,15 @@ class UpdatesRepository(
             is UpdateOutcome.Installed -> {
                 val applied = applyInstalled(current, outcome.meta, current.latestKey)
                 commitApp(applied)
+                syncUpdateNotification(current, applied)
                 clearProgress(app.repo)
                 _events.tryEmit("${applied.name} updated")
             }
 
             is UpdateOutcome.AlreadyCurrent -> {
-                commitApp(applyInstalled(current, outcome.meta, current.latestKey ?: picked.assetKey))
+                val applied = applyInstalled(current, outcome.meta, current.latestKey ?: picked.assetKey)
+                commitApp(applied)
+                syncUpdateNotification(current, applied)
                 clearProgress(app.repo)
             }
 
@@ -616,6 +658,17 @@ class UpdatesRepository(
 
     private fun setProgress(repo: String, progress: UpdateProgress) {
         _progress.update { it + (repo to progress) }
+    }
+
+    /** Announces a newly seen release once, and clears the update notification once the app is current. */
+    private fun syncUpdateNotification(previous: TrackedApp, updated: TrackedApp) {
+        if (updated.updateAvailable) {
+            if (updated.latestKey != null && previous.latestKey != updated.latestKey) {
+                notifier.notifyUpdate(updated)
+            }
+        } else if (previous.updateAvailable) {
+            notifier.cancelUpdate(updated.repo)
+        }
     }
 
     private fun clearProgress(repo: String) {

@@ -221,6 +221,14 @@ class UpdatesViewModel(
         }
     }
 
+    /** Runs an update asked for by a notification action. Waits for a running check instead of skipping. */
+    fun onUpdateRequest(repo: String) {
+        viewModelScope.launch {
+            repository.updateApp(repo, waitForLock = true)
+            repository.refreshBuildStatus()
+        }
+    }
+
     fun onAppLongPress(repo: String) {
         confirmRemove.value = repo
     }

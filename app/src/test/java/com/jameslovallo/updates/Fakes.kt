@@ -9,6 +9,7 @@ import com.jameslovallo.updates.data.RepoInfo
 import com.jameslovallo.updates.data.RepoSearchResult
 import com.jameslovallo.updates.data.SyncFileStore
 import com.jameslovallo.updates.data.TrackedApp
+import com.jameslovallo.updates.data.UpdateNotifier
 import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.update.ApkArchiveInfo
 import com.jameslovallo.updates.update.AppUpdater
@@ -127,6 +128,29 @@ class FakeUpdater : AppUpdater {
 
     override fun cleanup() {
         cleanups += 1
+    }
+}
+
+class FakeNotifier : UpdateNotifier {
+    val updates = mutableListOf<TrackedApp>()
+    val builds = mutableListOf<Pair<TrackedApp, ActiveBuild>>()
+    val cancelledUpdates = mutableListOf<String>()
+    val cancelledBuilds = mutableListOf<String>()
+
+    override fun notifyUpdate(app: TrackedApp) {
+        updates += app
+    }
+
+    override fun notifyBuild(app: TrackedApp, build: ActiveBuild) {
+        builds += app to build
+    }
+
+    override fun cancelUpdate(repo: String) {
+        cancelledUpdates += repo
+    }
+
+    override fun cancelBuild(repo: String) {
+        cancelledBuilds += repo
     }
 }
 

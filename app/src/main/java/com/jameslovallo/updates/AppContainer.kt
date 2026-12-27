@@ -10,6 +10,7 @@ import com.jameslovallo.updates.data.SharedPreferencesSyncFileStore
 import com.jameslovallo.updates.data.SyncFileStore
 import com.jameslovallo.updates.data.UpdatesRepository
 import com.jameslovallo.updates.data.UrlConnectionHttpEngine
+import com.jameslovallo.updates.notify.SystemNotifier
 import com.jameslovallo.updates.update.AndroidApkInstaller
 import com.jameslovallo.updates.update.AndroidIconStore
 import com.jameslovallo.updates.update.AndroidPackageInspector
@@ -27,6 +28,7 @@ class AppContainer(context: Context) {
     val githubAuth: GitHubAuth = SharedPreferencesGitHubAuth(appContext)
     val syncFileStore: SyncFileStore = SharedPreferencesSyncFileStore(appContext)
     val github: GitHubApi = GitHubClient(http) { githubAuth.token() }
+    val notifier: SystemNotifier = SystemNotifier(appContext)
     private val packages = AndroidPackageInspector(appContext)
     private val installer = AndroidApkInstaller(appContext, ShizukuShell(), SessionInstaller(appContext))
     private val updater = UpdateEngine(
@@ -41,6 +43,7 @@ class AppContainer(context: Context) {
         github = github,
         updater = updater,
         packages = packages,
+        notifier = notifier,
     )
 
     init {
