@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -127,6 +128,7 @@ fun AppTile(
                 label = buttonLabel,
                 onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
                 error = actionFailed,
+                filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
                 enabled = !installInProgress,
                 modifier = Modifier.align(Alignment.End),
             )
@@ -139,24 +141,38 @@ private fun AppTileButton(
     label: String,
     onClick: () -> Unit,
     error: Boolean,
+    filled: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-        colors = ButtonDefaults.textButtonColors(
-            contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-        ),
-    ) {
+    val content: @Composable () -> Unit = {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
+        )
+    }
+    val contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+    if (filled) {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            contentPadding = contentPadding,
+            content = { content() },
+        )
+    } else {
+        TextButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            contentPadding = contentPadding,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            ),
+            content = { content() },
         )
     }
 }
