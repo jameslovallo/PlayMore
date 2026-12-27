@@ -75,7 +75,6 @@ fun AppTile(
     }
     Surface(
         modifier = modifier
-            .height(124.dp)
             .clip(shape)
             .combinedClickable(
                 enabled = !installInProgress,
@@ -89,7 +88,7 @@ fun AppTile(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
