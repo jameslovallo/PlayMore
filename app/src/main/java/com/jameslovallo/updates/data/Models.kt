@@ -17,6 +17,7 @@ data class UpdateProgress(
 data class ActiveBuild(
     val startedAtMillis: Long? = null,
     val previousDurationMillis: Long? = null,
+    val runUrl: String? = null,
 )
 
 /**

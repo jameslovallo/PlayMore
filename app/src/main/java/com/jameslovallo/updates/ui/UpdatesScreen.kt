@@ -2,6 +2,7 @@ package com.jameslovallo.updates.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animate
@@ -258,6 +259,15 @@ fun UpdatesScreen(
                             scope.launch { snackbarHostState.showSnackbar("Could not open ${app.name}") }
                         }
                     },
+                    onAppActionClick = { app ->
+                        val url = app.actionUrl ?: "https://github.com/${app.repo}/actions"
+                        val opened = runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }.isSuccess
+                        if (!opened) {
+                            scope.launch { snackbarHostState.showSnackbar("Could not open ${app.name} action") }
+                        }
+                    },
                     onAppLongPress = onAppLongPress,
                 )
             }
@@ -391,6 +401,7 @@ private fun AppsGrid(
     apps: List<AppTileUi>,
     onAppClick: (String) -> Unit,
     onAppIconClick: (AppTileUi) -> Unit,
+    onAppActionClick: (AppTileUi) -> Unit,
     onAppLongPress: (String) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
@@ -412,6 +423,7 @@ private fun AppsGrid(
                 tile = app,
                 onClick = { onAppClick(app.repo) },
                 onIconClick = { onAppIconClick(app) },
+                onOpenAction = { onAppActionClick(app) },
                 onLongClick = { onAppLongPress(app.repo) },
             )
         }

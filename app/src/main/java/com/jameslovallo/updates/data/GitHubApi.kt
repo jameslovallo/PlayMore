@@ -98,7 +98,11 @@ class GitHubClient(
             val end = run.updatedAt
             if (start != null && end != null && end > start) end - start else null
         }
-        return ActiveBuild(startedAtMillis = startedAt, previousDurationMillis = previousDuration)
+        return ActiveBuild(
+            startedAtMillis = startedAt,
+            previousDurationMillis = previousDuration,
+            runUrl = current.htmlUrl,
+        )
     }
 
     private data class WorkflowRun(
@@ -107,6 +111,7 @@ class GitHubClient(
         val createdAt: Long?,
         val startedAt: Long?,
         val updatedAt: Long?,
+        val htmlUrl: String?,
     )
 
     private fun parseWorkflowRun(o: JSONObject): WorkflowRun? {
@@ -117,6 +122,7 @@ class GitHubClient(
             createdAt = parseIsoTime(o.stringOrNull("created_at")),
             startedAt = parseIsoTime(o.stringOrNull("run_started_at")),
             updatedAt = parseIsoTime(o.stringOrNull("updated_at")),
+            htmlUrl = o.stringOrNull("html_url"),
         )
     }
 

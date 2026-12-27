@@ -111,7 +111,7 @@ class GitHubClientTest {
         http.responses += HttpResponse(
             200,
             """{"total_count":2,"workflow_runs":[
-                {"id":2,"workflow_id":7,"status":"in_progress","created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-01T10:00:05Z","updated_at":"2026-01-01T10:01:00Z"},
+                {"id":2,"workflow_id":7,"status":"in_progress","html_url":"https://github.com/owner/app/actions/runs/2","created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-01T10:00:05Z","updated_at":"2026-01-01T10:01:00Z"},
                 {"id":1,"workflow_id":7,"status":"completed","conclusion":"success","created_at":"2026-01-01T09:00:00Z","run_started_at":"2026-01-01T09:00:10Z","updated_at":"2026-01-01T09:02:10Z"}
             ]}""",
         )
@@ -125,6 +125,7 @@ class GitHubClientTest {
         val active = client.activeBuild("owner/app")
         assertEquals(java.time.Instant.parse("2026-01-01T10:00:05Z").toEpochMilli(), active?.startedAtMillis)
         assertEquals(120_000L, active?.previousDurationMillis)
+        assertEquals("https://github.com/owner/app/actions/runs/2", active?.runUrl)
         assertNull(client.activeBuild("owner/app"))
         assertNull(client.activeBuild("owner/other"))
         assertEquals(

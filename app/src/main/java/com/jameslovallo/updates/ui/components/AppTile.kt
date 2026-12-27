@@ -2,12 +2,12 @@ package com.jameslovallo.updates.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ fun AppTile(
     tile: AppTileUi,
     onClick: () -> Unit,
     onIconClick: () -> Unit,
+    onOpenAction: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -54,8 +57,10 @@ fun AppTile(
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING ||
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
+    val actionFailed = !actionRunning && tile.error != null
     val buttonLabel = when {
         actionRunning -> "Action running"
+        actionFailed -> "Action failed"
         !tile.installed -> "Install"
         tile.updateAvailable -> "Update"
         else -> "Check for updates"
@@ -112,32 +117,26 @@ fun AppTile(
             }
             AppTileButton(
                 label = buttonLabel,
-                onClick = onClick,
-                enabled = !actionRunning,
+                onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
+                error = actionFailed,
             )
         }
     }
 }
 
 @Composable
-private fun AppTileButton(label: String, onClick: () -> Unit, enabled: Boolean) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(
-                if (enabled) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
-            .clickable(enabled = enabled, onClickLabel = label, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
+private fun AppTileButton(label: String, onClick: () -> Unit, error: Boolean) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        ),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -228,6 +227,7 @@ private fun AppTilePreview() {
                 ),
                 onClick = {},
                 onIconClick = {},
+                onOpenAction = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )
@@ -242,6 +242,7 @@ private fun AppTilePreview() {
                 ),
                 onClick = {},
                 onIconClick = {},
+                onOpenAction = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )
@@ -256,6 +257,7 @@ private fun AppTilePreview() {
                 ),
                 onClick = {},
                 onIconClick = {},
+                onOpenAction = {},
                 onLongClick = {},
                 modifier = Modifier.weight(1f),
             )
