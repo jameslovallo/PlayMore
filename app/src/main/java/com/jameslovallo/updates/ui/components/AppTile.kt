@@ -229,17 +229,17 @@ private fun AppTileButton(
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (status != null) {
-                AppTileStatusIcon(status)
-            }
-            Spacer(Modifier.weight(1f))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
+                textAlign = TextAlign.Start,
             )
+            Spacer(Modifier.weight(1f))
+            if (status != null) {
+                AppTileStatusIcon(status)
+            }
         }
     }
     TextButton(
