@@ -1,5 +1,11 @@
 package com.jameslovallo.updates.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -17,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,9 +34,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -123,13 +134,85 @@ fun AppTile(
                     )
                 }
             }
-            AppTileButton(
-                label = buttonLabel,
-                onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
-                error = actionFailed,
-                filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
-                enabled = !installInProgress,
-                modifier = Modifier.align(Alignment.End),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val status = when {
+                    tile.stage == UpdateStage.DOWNLOADING -> TileStatus.Downloading
+                    tile.stage == UpdateStage.INSTALLING ||
+                        tile.stage == UpdateStage.AWAITING_CONFIRMATION -> TileStatus.Installing
+                    tile.buildInProgress || tile.stage == UpdateStage.CHECKING -> TileStatus.ActionRunning
+                    tile.installed && !tile.updateAvailable && tile.error == null && !tile.buildFailed ->
+                        TileStatus.UpToDate
+                    else -> null
+                }
+                if (status != null) {
+                    AppTileStatusIcon(status)
+                }
+                Spacer(Modifier.weight(1f))
+                AppTileButton(
+                    label = buttonLabel,
+                    onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
+                    error = actionFailed,
+                    filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
+                    enabled = !installInProgress,
+                )
+            }
+        }
+    }
+}
+
+private enum class TileStatus { UpToDate, ActionRunning, Downloading, Installing }
+
+@Composable
+private fun AppTileStatusIcon(status: TileStatus) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    val modifier = Modifier.size(18.dp)
+    when (status) {
+        TileStatus.UpToDate -> Icon(
+            imageVector = Icons.Rounded.ThumbUp,
+            contentDescription = "Up to date",
+            tint = tint,
+            modifier = modifier,
+        )
+
+        TileStatus.ActionRunning -> Icon(
+            painter = painterResource(R.drawable.ic_github),
+            contentDescription = "Action running",
+            tint = tint,
+            modifier = modifier,
+        )
+
+        TileStatus.Downloading -> {
+            val transition = rememberInfiniteTransition(label = "download")
+            val offsetY by transition.animateFloat(
+                initialValue = -2.5f,
+                targetValue = 2.5f,
+                animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                label = "downloadOffset",
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_download),
+                contentDescription = "Downloading",
+                tint = tint,
+                modifier = modifier.graphicsLayer { translationY = offsetY.dp.toPx() },
+            )
+        }
+
+        TileStatus.Installing -> {
+            val transition = rememberInfiniteTransition(label = "install")
+            val angle by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+                label = "gearRotation",
+            )
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Installing",
+                tint = tint,
+                modifier = modifier.rotate(angle),
             )
         }
     }
