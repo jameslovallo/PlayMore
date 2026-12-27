@@ -1,11 +1,5 @@
 package com.jameslovallo.updates.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,25 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -50,9 +36,8 @@ import com.jameslovallo.updates.R
 import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.ui.AppTileUi
 import com.jameslovallo.updates.ui.theme.UpdatesTheme
-import kotlinx.coroutines.delay
 
-/** One grid card: icon, name and author on top, version row with update arrow or action progress below. */
+/** One grid card: icon, name and author on top, one action button below. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppTile(
@@ -63,14 +48,18 @@ fun AppTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = MaterialTheme.shapes.largeIncreased
-    // The system installer asks for confirmation, so the tile keeps showing the ring and does not wait.
+    // The system installer asks for confirmation, so the tile keeps showing the running state and does not wait.
     val actionRunning = tile.buildInProgress ||
         tile.stage == UpdateStage.CHECKING ||
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING ||
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
-    // Only an installed app can upgrade, so only it gets the version arrow. Progress replaces the arrow.
-    val showArrow = tile.installed && !actionRunning && tile.updateAvailable
+    val buttonLabel = when {
+        actionRunning -> "Action running"
+        !tile.installed -> "Install"
+        tile.updateAvailable -> "Update"
+        else -> "Check for updates"
+    }
     Surface(
         modifier = modifier
             .height(116.dp)
@@ -78,11 +67,7 @@ fun AppTile(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
-                onClickLabel = when {
-                    !tile.installed -> "Install app"
-                    tile.updateAvailable -> "Update app"
-                    else -> "Check for updates"
-                },
+                onClickLabel = buttonLabel,
                 onLongClickLabel = "Remove app",
             ),
         shape = shape,
@@ -125,158 +110,39 @@ fun AppTile(
                     )
                 }
             }
-            // Bottom-aligned so the version text keeps its place when the taller progress ring shows on the right.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                if (tile.installed) {
-                    Text(
-                        text = tile.version,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                if (showArrow) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                when {
-                    actionRunning -> ActionProgress(
-                        startedAtMillis = tile.buildStartedAtMillis,
-                        previousDurationMillis = tile.previousBuildDurationMillis,
-                        building = tile.buildInProgress,
-                        downloading = tile.stage == UpdateStage.DOWNLOADING,
-                        installing = tile.stage == UpdateStage.INSTALLING,
-                    )
-
-                    !tile.installed -> InstallButton(onClick = onClick)
-
-                    tile.updateAvailable && tile.nextVersion != null -> Text(
-                        text = tile.nextVersion,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    tile.updateAvailable -> Text(
-                        text = "Update",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-                }
-            }
+            AppTileButton(
+                label = buttonLabel,
+                onClick = onClick,
+                enabled = !actionRunning,
+            )
         }
     }
-}
-
-/** Fraction of the current action time over the previous action time, or null when there is no prior time. */
-internal fun actionProgressFraction(nowMillis: Long, startedAtMillis: Long?, previousDurationMillis: Long?): Float? {
-    if (startedAtMillis == null || previousDurationMillis == null || previousDurationMillis <= 0L) return null
-    return ((nowMillis - startedAtMillis).toFloat() / previousDurationMillis.toFloat()).coerceIn(0f, 1f)
 }
 
 @Composable
-private fun ActionProgress(
-    startedAtMillis: Long?,
-    previousDurationMillis: Long?,
-    building: Boolean,
-    downloading: Boolean,
-    installing: Boolean,
-) {
-    val progress by produceState<Float?>(
-        initialValue = actionProgressFraction(System.currentTimeMillis(), startedAtMillis, previousDurationMillis),
-        key1 = startedAtMillis,
-        key2 = previousDurationMillis,
-    ) {
-        val start = startedAtMillis
-        val previous = previousDurationMillis
-        if (start == null || previous == null || previous <= 0L) {
-            value = null
-            return@produceState
-        }
-        while (true) {
-            value = actionProgressFraction(System.currentTimeMillis(), start, previous)
-            delay(100L)
-        }
-    }
-    val fraction = progress
-    val label = when {
-        installing -> "Installing"
-        building -> "Building"
-        downloading -> "Downloading"
-        else -> "Action running"
-    }
+private fun AppTileButton(label: String, onClick: () -> Unit, enabled: Boolean) {
     Box(
-        modifier = Modifier.size(26.dp).semantics { contentDescription = label },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(
+                if (enabled) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            .clickable(enabled = enabled, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (fraction == null) {
-            CircularProgressIndicator(
-                modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.5.dp,
-            )
-        } else {
-            CircularProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.5.dp,
-            )
-        }
-        if (installing) {
-            // The gear spins while the installer works, so install progress reads as active.
-            val spin by rememberInfiniteTransition(label = "installSpin").animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-                label = "installSpinAngle",
-            )
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp).rotate(spin),
-            )
-        } else {
-            // GitHub work (checking, building, downloading, waiting on the system installer) shows the GitHub logo.
-            Icon(
-                painter = painterResource(R.drawable.ic_github),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
-}
-
-@Composable
-private fun InstallButton(onClick: () -> Unit) {
-    Text(
-        text = "Install",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onPrimary,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(MaterialTheme.colorScheme.primary)
-            .clickable(onClickLabel = "Install app", onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
 }
 
 @Composable
