@@ -74,7 +74,7 @@ fun AppTile(
     }
     Surface(
         modifier = modifier
-            .height(116.dp)
+            .height(132.dp)
             .clip(shape)
             .combinedClickable(
                 enabled = !installInProgress,
@@ -88,8 +88,8 @@ fun AppTile(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 4.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -128,18 +128,25 @@ fun AppTile(
                 onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
                 error = actionFailed,
                 enabled = !installInProgress,
+                modifier = Modifier.align(Alignment.End),
             )
         }
     }
 }
 
 @Composable
-private fun AppTileButton(label: String, onClick: () -> Unit, error: Boolean, enabled: Boolean) {
+private fun AppTileButton(
+    label: String,
+    onClick: () -> Unit,
+    error: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
     TextButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
         colors = ButtonDefaults.textButtonColors(
             contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
         ),
@@ -171,12 +178,12 @@ private fun AppIcon(tile: AppTileUi, onClick: (() -> Unit)?) {
             Image(
                 bitmap = icon,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.size(40.dp).clip(iconShape),
                 contentScale = ContentScale.Crop,
             )
         } else {
             Surface(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.size(40.dp),
                 shape = iconShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
