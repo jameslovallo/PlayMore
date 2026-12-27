@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -78,12 +78,13 @@ fun AppTile(
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
     val actionFailed = !actionRunning && (tile.error != null || tile.buildFailed)
     val status = when {
+        actionFailed -> TileStatus.Failed
         tile.stage == UpdateStage.DOWNLOADING -> TileStatus.Downloading
         tile.stage == UpdateStage.INSTALLING ||
             tile.stage == UpdateStage.AWAITING_CONFIRMATION -> TileStatus.Installing
         tile.buildInProgress || tile.stage == UpdateStage.CHECKING -> TileStatus.ActionRunning
-        tile.installed && !tile.updateAvailable && tile.error == null && !tile.buildFailed ->
-            TileStatus.UpToDate
+        tile.installed && tile.updateAvailable -> TileStatus.UpdateAvailable
+        tile.installed -> TileStatus.UpToDate
         else -> null
     }
     val buttonLabel = when {
@@ -133,29 +134,19 @@ fun AppTile(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (tile.error != null || tile.buildFailed) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = tile.error?.let { "Error: $it" } ?: "Action failed",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
             }
             AppTileButton(
                 label = buttonLabel,
                 status = status,
                 onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
                 error = actionFailed,
-                filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
                 enabled = !installInProgress,
             )
         }
     }
 }
 
-private enum class TileStatus { UpToDate, ActionRunning, Downloading, Installing }
+private enum class TileStatus { UpToDate, UpdateAvailable, ActionRunning, Downloading, Installing, Failed }
 
 @Composable
 private fun AppTileStatusIcon(status: TileStatus) {
@@ -169,9 +160,23 @@ private fun AppTileStatusIcon(status: TileStatus) {
             modifier = modifier,
         )
 
+        TileStatus.UpdateAvailable -> Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Update available",
+            tint = tint,
+            modifier = modifier,
+        )
+
         TileStatus.ActionRunning -> Icon(
             painter = painterResource(R.drawable.ic_github),
             contentDescription = "Action running",
+            tint = tint,
+            modifier = modifier,
+        )
+
+        TileStatus.Failed -> Icon(
+            imageVector = Icons.Rounded.Warning,
+            contentDescription = "Action failed",
             tint = tint,
             modifier = modifier,
         )
@@ -216,7 +221,6 @@ private fun AppTileButton(
     status: TileStatus?,
     onClick: () -> Unit,
     error: Boolean,
-    filled: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -238,30 +242,17 @@ private fun AppTileButton(
             )
         }
     }
-    val footerModifier = modifier.fillMaxWidth().height(48.dp)
-    val contentPadding = PaddingValues(0.dp)
-    if (filled) {
-        Button(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = footerModifier,
-            shape = RectangleShape,
-            contentPadding = contentPadding,
-            content = content,
-        )
-    } else {
-        TextButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = footerModifier,
-            shape = RectangleShape,
-            contentPadding = contentPadding,
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            ),
-            content = content,
-        )
-    }
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().height(48.dp),
+        shape = RectangleShape,
+        contentPadding = PaddingValues(0.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        ),
+        content = content,
+    )
 }
 
 @Composable
