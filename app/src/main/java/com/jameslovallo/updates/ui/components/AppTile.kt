@@ -57,9 +57,16 @@ fun AppTile(
         tile.stage == UpdateStage.DOWNLOADING ||
         tile.stage == UpdateStage.INSTALLING ||
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
+    // Download and install show progress but take no taps, so the same app cannot start twice.
+    val installInProgress = tile.stage == UpdateStage.DOWNLOADING ||
+        tile.stage == UpdateStage.INSTALLING ||
+        tile.stage == UpdateStage.AWAITING_CONFIRMATION
     val actionFailed = !actionRunning && (tile.error != null || tile.buildFailed)
     val buttonLabel = when {
-        actionRunning -> "Action running"
+        tile.buildInProgress -> "Action running"
+        tile.stage == UpdateStage.DOWNLOADING -> "Downloading"
+        tile.stage == UpdateStage.INSTALLING || tile.stage == UpdateStage.AWAITING_CONFIRMATION -> "Installing"
+        tile.stage == UpdateStage.CHECKING -> "Checking"
         actionFailed -> "Action failed"
         !tile.installed -> "Install"
         tile.updateAvailable -> "Update"
@@ -70,6 +77,7 @@ fun AppTile(
             .height(116.dp)
             .clip(shape)
             .combinedClickable(
+                enabled = !installInProgress,
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onClickLabel = buttonLabel,
@@ -87,7 +95,7 @@ fun AppTile(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppIcon(tile, onClick = if (tile.installed) onIconClick else null)
+                AppIcon(tile, onClick = if (tile.installed && !installInProgress) onIconClick else null)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -119,15 +127,17 @@ fun AppTile(
                 label = buttonLabel,
                 onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
                 error = actionFailed,
+                enabled = !installInProgress,
             )
         }
     }
 }
 
 @Composable
-private fun AppTileButton(label: String, onClick: () -> Unit, error: Boolean) {
+private fun AppTileButton(label: String, onClick: () -> Unit, error: Boolean, enabled: Boolean) {
     TextButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
         colors = ButtonDefaults.textButtonColors(
