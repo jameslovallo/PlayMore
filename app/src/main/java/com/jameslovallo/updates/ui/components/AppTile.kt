@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -74,6 +77,15 @@ fun AppTile(
         tile.stage == UpdateStage.INSTALLING ||
         tile.stage == UpdateStage.AWAITING_CONFIRMATION
     val actionFailed = !actionRunning && (tile.error != null || tile.buildFailed)
+    val status = when {
+        tile.stage == UpdateStage.DOWNLOADING -> TileStatus.Downloading
+        tile.stage == UpdateStage.INSTALLING ||
+            tile.stage == UpdateStage.AWAITING_CONFIRMATION -> TileStatus.Installing
+        tile.buildInProgress || tile.stage == UpdateStage.CHECKING -> TileStatus.ActionRunning
+        tile.installed && !tile.updateAvailable && tile.error == null && !tile.buildFailed ->
+            TileStatus.UpToDate
+        else -> null
+    }
     val buttonLabel = when {
         tile.buildInProgress -> "Action running"
         tile.stage == UpdateStage.DOWNLOADING -> "Downloading"
@@ -98,12 +110,9 @@ fun AppTile(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AppIcon(tile, onClick = if (tile.installed && !installInProgress) onIconClick else null)
@@ -134,31 +143,14 @@ fun AppTile(
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val status = when {
-                    tile.stage == UpdateStage.DOWNLOADING -> TileStatus.Downloading
-                    tile.stage == UpdateStage.INSTALLING ||
-                        tile.stage == UpdateStage.AWAITING_CONFIRMATION -> TileStatus.Installing
-                    tile.buildInProgress || tile.stage == UpdateStage.CHECKING -> TileStatus.ActionRunning
-                    tile.installed && !tile.updateAvailable && tile.error == null && !tile.buildFailed ->
-                        TileStatus.UpToDate
-                    else -> null
-                }
-                if (status != null) {
-                    AppTileStatusIcon(status)
-                }
-                Spacer(Modifier.weight(1f))
-                AppTileButton(
-                    label = buttonLabel,
-                    onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
-                    error = actionFailed,
-                    filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
-                    enabled = !installInProgress,
-                )
-            }
+            AppTileButton(
+                label = buttonLabel,
+                status = status,
+                onClick = if (actionRunning || actionFailed) onOpenAction else onClick,
+                error = actionFailed,
+                filled = tile.installed && tile.updateAvailable && !actionRunning && !actionFailed,
+                enabled = !installInProgress,
+            )
         }
     }
 }
@@ -167,7 +159,7 @@ private enum class TileStatus { UpToDate, ActionRunning, Downloading, Installing
 
 @Composable
 private fun AppTileStatusIcon(status: TileStatus) {
-    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    val tint = LocalContentColor.current
     val modifier = Modifier.size(18.dp)
     when (status) {
         TileStatus.UpToDate -> Icon(
@@ -221,40 +213,53 @@ private fun AppTileStatusIcon(status: TileStatus) {
 @Composable
 private fun AppTileButton(
     label: String,
+    status: TileStatus?,
     onClick: () -> Unit,
     error: Boolean,
     filled: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val content: @Composable () -> Unit = {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+    val content: @Composable RowScope.() -> Unit = {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (status != null) {
+                AppTileStatusIcon(status)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+            )
+        }
     }
-    val contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+    val footerModifier = modifier.fillMaxWidth().height(48.dp)
+    val contentPadding = PaddingValues(0.dp)
     if (filled) {
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier,
+            modifier = footerModifier,
+            shape = RectangleShape,
             contentPadding = contentPadding,
-            content = { content() },
+            content = content,
         )
     } else {
         TextButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier,
+            modifier = footerModifier,
+            shape = RectangleShape,
             contentPadding = contentPadding,
             colors = ButtonDefaults.textButtonColors(
                 contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             ),
-            content = { content() },
+            content = content,
         )
     }
 }
