@@ -101,28 +101,86 @@ class UpdatesRepository(
             _activeBuilds.value = emptyMap()
             return@withContext
         }
+        val current = apps.map { it.repo.lowercase() }.toSet()
         val previous = _activeBuilds.value
+        val checked = fetchActiveBuilds(apps.map { it.repo }, previous)
+        val next = checked.mapNotNull { (repo, active) ->
+            if (repo in current) active?.let { repo to it } else null
+        }.toMap()
+        val finished = previous.keys.filter { it in current && it !in next.keys }
+        _activeBuilds.value = next
+        refreshReleasesFor(finished)
+    }
+
+    /** Polls only the repos with a running action and clears each action once it finishes. */
+    suspend fun refreshRunningBuilds() = withContext(ioDispatcher) {
+        val previous = _activeBuilds.value
+        if (previous.isEmpty()) return@withContext
+        val current = _apps.value.map { it.repo.lowercase() }.toSet()
+        val running = previous.keys.filter { it in current }
+        val checked = fetchActiveBuilds(running, previous)
+        val next = previous.toMutableMap()
+        val finished = mutableListOf<String>()
+        for (repo in running) {
+            val active = checked[repo]
+            if (active == null) {
+                next.remove(repo)
+                finished += repo
+            } else {
+                next[repo] = active
+            }
+        }
+        next.keys.retainAll(current)
+        _activeBuilds.value = next
+        refreshReleasesFor(finished)
+    }
+
+    private suspend fun fetchActiveBuilds(
+        repos: List<String>,
+        previous: Map<String, ActiveBuild>,
+    ): Map<String, ActiveBuild?> {
         val gate = Semaphore(BUILD_CHECK_CONCURRENCY)
-        val results = coroutineScope {
-            apps.map { app ->
+        return coroutineScope {
+            repos.map { repo ->
                 async {
                     gate.withPermit {
                         val active = try {
-                            github.activeBuild(app.repo)
+                            github.activeBuild(repo)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            previous[app.repo.lowercase()]
+                            previous[repo.lowercase()]
                         }
-                        app.repo.lowercase() to active
+                        repo.lowercase() to active
                     }
                 }
-            }.awaitAll()
+            }.awaitAll().toMap()
         }
-        val current = _apps.value.map { it.repo.lowercase() }.toSet()
-        _activeBuilds.value = results
-            .mapNotNull { (repo, active) -> if (repo in current) active?.let { repo to it } else null }
-            .toMap()
+    }
+
+    /** After an action ends, checks the latest release so the card can show that an update is ready. */
+    private suspend fun refreshReleasesFor(repos: List<String>) {
+        for (repo in repos) {
+            val initial = findApp(repo) ?: continue
+            val lock = lockFor(initial.repo)
+            if (!lock.tryLock()) continue
+            try {
+                val app = refreshOne(initial.repo) ?: continue
+                if (_progress.value[app.repo]?.stage == UpdateStage.AWAITING_CONFIRMATION) continue
+                val picked = (safePick(app) as? PickResult.Ok)?.picked ?: continue
+                val current = findApp(app.repo) ?: continue
+                val available = current.installedKey == null || current.installedKey != picked.assetKey
+                commitApp(
+                    current.copy(
+                        latestKey = picked.assetKey,
+                        latestTag = picked.release.tagName,
+                        updateAvailable = available,
+                    ),
+                )
+            } finally {
+                lock.unlock()
+            }
+        }
     }
 
     private suspend fun checkAppInternal(repo: String, allowSilentInstall: Boolean): Boolean =

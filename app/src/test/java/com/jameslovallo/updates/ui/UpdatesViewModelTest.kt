@@ -58,7 +58,10 @@ class UpdatesViewModelTest {
         val viewModel: UpdatesViewModel,
     )
 
-    private fun TestScope.fixture(initial: List<TrackedApp> = emptyList()): Fixture {
+    private fun TestScope.fixture(
+        initial: List<TrackedApp> = emptyList(),
+        buildPollMillis: Long = 0L,
+    ): Fixture {
         val store = AppStore(File(temp.root, "apps-${storeCounter++}.json"))
         if (initial.isNotEmpty()) store.save(initial)
         val github = FakeGitHub()
@@ -76,6 +79,7 @@ class UpdatesViewModelTest {
             auth,
             syncFileStore,
             StandardTestDispatcher(testScheduler),
+            buildPollMillis,
         )
         return Fixture(github, packages, updater, auth, syncFileStore, repository, viewModel)
     }
@@ -391,5 +395,41 @@ class UpdatesViewModelTest {
         assertFalse(tile.buildInProgress)
         assertNull(tile.buildStartedAtMillis)
         assertNull(tile.previousBuildDurationMillis)
+    }
+
+    @Test
+    fun finishedActionShowsUpdateAfterPolling() = withMain {
+        val f = fixture(
+            initial = listOf(
+                TrackedApp(
+                    repo = "owner/app",
+                    name = "App",
+                    packageName = "com.example.app",
+                    versionName = "1.0",
+                    installedKey = "1:10",
+                    versionCode = 10,
+                ),
+            ),
+            buildPollMillis = 1_000L,
+        )
+        f.packages.installed["com.example.app"] = InstalledInfo("com.example.app", "1.0", 10, "arm64-v8a")
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 10)))
+        collectState(f.viewModel)
+        advanceUntilIdle()
+        assertFalse(f.viewModel.uiState.value.apps.single().updateAvailable)
+
+        f.github.activeBuilds["owner/app"] = ActiveBuild(startedAtMillis = 10_000L)
+        f.viewModel.onResume()
+        runCurrent()
+        assertTrue(f.viewModel.uiState.value.apps.single().buildInProgress)
+
+        f.github.activeBuilds.clear()
+        f.github.releasesByRepo["owner/app"] = listOf(release(2, "v2", asset("app.apk", 11)))
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        val tile = f.viewModel.uiState.value.apps.single()
+        assertFalse(tile.buildInProgress)
+        assertTrue(tile.updateAvailable)
     }
 }

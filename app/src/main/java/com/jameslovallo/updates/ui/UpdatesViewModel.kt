@@ -17,10 +17,12 @@ import com.jameslovallo.updates.data.TrackedApp
 import com.jameslovallo.updates.data.UpdateProgress
 import com.jameslovallo.updates.data.UpdateStage
 import com.jameslovallo.updates.data.UpdatesRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -96,6 +99,7 @@ class UpdatesViewModel(
     private val auth: GitHubAuth,
     private val syncFileStore: SyncFileStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val buildPollMillis: Long = BUILD_POLL_MS,
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -162,6 +166,25 @@ class UpdatesViewModel(
         }
         viewModelScope.launch {
             syncAndCheck(announce = false)
+        }
+        if (buildPollMillis > 0L) {
+            viewModelScope.launch {
+                repository.activeBuilds
+                    .map { it.isNotEmpty() }
+                    .distinctUntilChanged()
+                    .collectLatest { hasRunning ->
+                        while (hasRunning) {
+                            delay(buildPollMillis)
+                            try {
+                                repository.refreshRunningBuilds()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // Keep polling while the action may still run.
+                            }
+                        }
+                    }
+            }
         }
     }
 
@@ -360,6 +383,7 @@ class UpdatesViewModel(
 
     companion object {
         private const val DEBOUNCE_MS = 400L
+        private const val BUILD_POLL_MS = 15_000L
 
         fun factory(
             repository: UpdatesRepository,

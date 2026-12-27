@@ -578,6 +578,40 @@ class UpdatesRepositoryTest {
     }
 
     @Test
+    fun finishedBuildChecksLatestReleaseForUpdate() = runTest {
+        val f = fixture(
+            listOf(
+                TrackedApp(
+                    repo = "owner/app",
+                    name = "App",
+                    packageName = "com.example.app",
+                    versionName = "1.0",
+                    installedKey = "1:10",
+                    versionCode = 10,
+                ),
+            ),
+        )
+        f.packages.installed["com.example.app"] = InstalledInfo("com.example.app", "1.0", 10, "arm64-v8a")
+        f.github.releasesByRepo["owner/app"] = listOf(release(1, "v1", asset("app.apk", 10)))
+        f.github.activeBuilds["owner/app"] = ActiveBuild(startedAtMillis = 5_000L)
+
+        f.repository.refreshBuildStatus()
+        advanceUntilIdle()
+        assertTrue(f.repository.activeBuilds.value.containsKey("owner/app"))
+
+        f.github.activeBuilds.clear()
+        f.github.releasesByRepo["owner/app"] = listOf(release(2, "v2", asset("app.apk", 11)))
+        f.repository.refreshRunningBuilds()
+        advanceUntilIdle()
+
+        assertTrue(f.repository.activeBuilds.value.isEmpty())
+        val app = f.repository.apps.value.single()
+        assertTrue(app.updateAvailable)
+        assertEquals("v2", app.latestTag)
+        assertFalse(f.repository.progress.value.containsKey("owner/app"))
+    }
+
+    @Test
     fun noCompatibleApkIsReportedAsAnError() = runTest {
         val f = fixture(listOf(TrackedApp(repo = "owner/app", name = "App")))
         f.packages.abis = listOf("armeabi-v7a")
