@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -154,14 +154,14 @@ private fun AppTileStatusIcon(status: TileStatus) {
     val modifier = Modifier.size(18.dp)
     when (status) {
         TileStatus.UpToDate -> Icon(
-            imageVector = Icons.Rounded.ThumbUp,
+            imageVector = Icons.Outlined.ThumbUp,
             contentDescription = "Up to date",
             tint = tint,
             modifier = modifier,
         )
 
         TileStatus.UpdateAvailable -> Icon(
-            imageVector = Icons.Rounded.Refresh,
+            imageVector = Icons.Outlined.Refresh,
             contentDescription = "Update available",
             tint = tint,
             modifier = modifier,
@@ -175,7 +175,7 @@ private fun AppTileStatusIcon(status: TileStatus) {
         )
 
         TileStatus.Failed -> Icon(
-            imageVector = Icons.Rounded.Warning,
+            imageVector = Icons.Outlined.Warning,
             contentDescription = "Action failed",
             tint = tint,
             modifier = modifier,
@@ -206,7 +206,7 @@ private fun AppTileStatusIcon(status: TileStatus) {
                 label = "gearRotation",
             )
             Icon(
-                imageVector = Icons.Rounded.Settings,
+                imageVector = Icons.Outlined.Settings,
                 contentDescription = "Installing",
                 tint = tint,
                 modifier = modifier.rotate(angle),
