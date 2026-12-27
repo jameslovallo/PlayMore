@@ -80,7 +80,7 @@ fun AppTile(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
+            modifier = Modifier.fillMaxSize().padding(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
@@ -129,7 +129,7 @@ private fun AppTileButton(label: String, onClick: () -> Unit, error: Boolean) {
     TextButton(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
         colors = ButtonDefaults.textButtonColors(
             contentColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
         ),
